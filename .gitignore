@@ -1,0 +1,10 @@
+/.idea/
+/.vs/
+/.vscode/
+*.user
+*.suo
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.tgz
