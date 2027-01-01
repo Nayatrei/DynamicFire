@@ -1,0 +1,29 @@
+{
+  "name": "com.genesisframeworks.dynamicfire",
+  "version": "1.0.0",
+  "displayName": "Dynamic Fire",
+  "unity": "6000.3",
+  "description": "Mesh-driven fire, charring, drifting smoke, sparks and procedural sound. Includes finite fuel spread and windborne embers.",
+  "author": {
+    "name": "Genesis Frameworks"
+  },
+  "keywords": [
+    "fire",
+    "mesh",
+    "volume",
+    "effects",
+    "embers"
+  ],
+  "dependencies": {
+    "com.unity.render-pipelines.universal": "17.3.0",
+    "com.unity.modules.physics": "1.0.0",
+    "com.unity.modules.audio": "1.0.0"
+  },
+  "samples": [
+    {
+      "displayName": "Timber hearth",
+      "description": "Drop the Hearth component into a scene to see a contact ignite, spread, cool and reset.",
+      "path": "Samples~/Hearth"
+    }
+  ]
+}
