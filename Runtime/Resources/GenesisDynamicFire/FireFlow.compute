@@ -1,0 +1,279 @@
+// One small world-up grid per fire. Surface capture and the contact feed share the same transport.
+#pragma kernel Noise
+#pragma kernel Clear
+#pragma kernel Contact
+#pragma kernel Transport
+#pragma target 5.0
+
+RWTexture3D<unorm float4> _WritePattern;
+RWTexture3D<uint> _Source;
+Texture3D<float4> _Previous;
+SamplerState sampler_Previous;
+Texture3D<float4> _Pattern;
+SamplerState sampler_Pattern;
+RWTexture3D<float4> _State;
+RWStructuredBuffer<uint> _Origins;
+
+float4 _Grid, _Lower, _Extent, _Burn, _Drift, _FlowStep, _Impact, _Vent;
+int _Count;
+float4 _Contacts[48];
+float4 _SiteHeat[12];
+
+uint scramble(uint a)
+{
+    a ^= a >> 16; a *= 0x7feb352du; a ^= a >> 15; a *= 0x846ca68bu;
+    return a ^ (a >> 16);
+}
+
+uint key(uint3 p) { return scramble(p.x ^ (p.y*51133u) ^ (p.z*11396187u)); }
+
+float4 corner(uint3 p, uint period)
+{
+    uint n = key(p & (period - 1u));
+    return float4(n & 255u, (n >> 8) & 255u, (n >> 16) & 255u, n >> 24) / 255;
+}
+
+float4 noiseAt(float3 p, uint period)
+{
+    p *= period;
+    uint3 cell = (uint3)p;
+    float3 f = frac(p);
+    f = f*f*(3-2*f);
+    float4 b = lerp(lerp(corner(cell,period),corner(cell+uint3(1,0,0),period),f.x),
+                    lerp(corner(cell+uint3(0,1,0),period),corner(cell+uint3(1,1,0),period),f.x),f.y);
+    cell.z++;
+    float4 t = lerp(lerp(corner(cell,period),corner(cell+uint3(1,0,0),period),f.x),
+                    lerp(corner(cell+uint3(0,1,0),period),corner(cell+uint3(1,1,0),period),f.x),f.y);
+    return lerp(b,t,f.z);
+}
+
+[numthreads(4,4,4)]
+void Noise(uint3 i : SV_DispatchThreadID)
+{
+    float3 p = (i+.5)/64;
+    float4 v = noiseAt(p,4)*.59 + noiseAt(p,8)*.28 + noiseAt(p,16)*.13;
+    v.w = v.w*.55 + noiseAt(p,16).x*.30 + noiseAt(p,32).z*.15;
+    _WritePattern[i] = saturate((v-.5)*1.56+.5);
+}
+
+[numthreads(4,4,4)]
+void Clear(uint3 i : SV_DispatchThreadID)
+{
+    _Source[i] = 0;
+    uint n = i.x + (uint)_Grid.x * (i.y + (uint)_Grid.y * i.z);
+    if (n < 128) _Origins[n] = 0;
+}
+
+// Contacts on an already fractured body or a gameplay surface with its own footprint.
+[numthreads(4,4,4)]
+void Contact(uint3 i : SV_DispatchThreadID)
+{
+    float3 cell = _Extent.xyz / _Grid.xyz;
+    float3 world = (i+.5)*cell + _Lower.xyz;
+    float hot = 0;
+    [loop]
+    for (int j=0; j<_Count; ++j)
+    {
+        float4 site = _Contacts[j];
+        float3 d = abs(world-site.xyz);
+        float radius = max(site.w,max(cell.x,cell.z)*.9);
+        float depth = max(cell.y*.65,radius*.22);
+        if (d.y > depth || d.x > radius || d.z > radius) continue;
+        float footprint = 1-smoothstep(.36,1.02,dot(d.xz,d.xz)/(radius*radius)+.3*d.y/depth);
+        // The shared burn level controls the overall glow. Inject only the
+        // fraction actually burning here. Fracture contacts retain their own model.
+        if (_Grid.w > 0)
+            footprint *= saturate(_SiteHeat[j >> 2][j & 3] / max(_Burn.x,.0001));
+        hot = max(hot,footprint);
+    }
+    if (hot>.02) _Source[i] = ((uint)(hot*65534)<<16) | 128u;
+}
+
+[numthreads(4,4,4)]
+void Transport(uint3 i : SV_DispatchThreadID)
+{
+    float dt = _FlowStep.x, t = _FlowStep.z;
+    float3 uv = (i+.5) / _Grid.xyz;
+    float3 meters = (uv-.5)*_Extent.xyz / _Burn.w;
+    uint local = _Source[i];
+    if (local != 0)
+    {
+        uint n = key(i);
+        uint3 p = (uint3)round(uv*255);
+        uint sampleKey = ((1u + ((n>>9)%255u))<<24) | (p.x<<16) | (p.y<<8) | p.z;
+        InterlockedMax(_Origins[n & 127u],sampleKey);
+    }
+    float4 center = _FlowStep.y > 0 ? _Previous.Load(int4(i,0)) : 0;
+    float3 q = meters*.79-float3(.013,.53,-.033)*t;
+    float4 eddy = _Pattern.SampleLevel(sampler_Pattern,q,0)-.5;
+    float4 ripple = _Pattern.SampleLevel(sampler_Pattern,q*1.83-float3(.12,.11,.03)*t + eddy.yzx*.16,0)-.5;
+    float3 lobe = _Pattern.SampleLevel(sampler_Pattern,meters*.41-float3(.02,.195,.061)*t,0).xyz-.5;
+    float3 swirl = (eddy.xyz + .47*ripple.zxy + .69*lobe.zxy) * _Drift.w;
+    float3 velocity = _Drift.xyz / _Burn.w;
+    // Hot boundary layers push out from the timber before buoyancy takes over.
+    float2 outside = 0;
+    if (_FlowStep.y>0 && center.x+center.y+center.z>.006)
+    {
+        float2 pitch = rcp(_Grid.xz);
+        float2 gx = _Previous.SampleLevel(sampler_Previous,uv-float3(pitch.x,0,0),0).xy -
+                    _Previous.SampleLevel(sampler_Previous,uv+float3(pitch.x,0,0),0).xy;
+        float2 gz = _Previous.SampleLevel(sampler_Previous,uv-float3(0,0,pitch.y),0).xy -
+                    _Previous.SampleLevel(sampler_Previous,uv+float3(0,0,pitch.y),0).xy;
+        velocity.xz += float2(gx.x,gz.x)*.57;
+        outside = float2(gx.y,gz.y);
+    }
+    float billow = saturate(center.y*2.8);
+    velocity.xz += swirl.xz*(1.24+.63*billow);
+    velocity.xz += float2(-lobe.z,lobe.x)*(.69+.36*billow)*_Drift.w;
+    velocity.y += .92+.68*center.x+.25*billow + swirl.y*1.14;
+    velocity.y = max(.28,velocity.y);
+    // Only a real impact can throw up ash. This carries soot without feeding the flame.
+    float liftedAsh = 0;
+    if (_Impact.w>0)
+    {
+        float3 away = (_Lower.xyz+uv*_Extent.xyz-_Impact.xyz)/_Burn.w;
+        away.y -= .071;
+        float fly = saturate(1-dot(away,away)*7.3) * _Impact.w;
+        velocity.xz += away.xz * fly * 5.8;
+        velocity.y += fly*.41;
+        liftedAsh = fly * (.85+eddy.g+.65*ripple.w);
+    }
+    float3 delta = dt * _Burn.w * velocity / _Extent.xyz;
+    float3 from = uv - delta;
+    float4 v = 0;
+    if (_FlowStep.y > 0 && all(from>0) && all(from<1))
+        v = _Previous.SampleLevel(sampler_Previous,from,0);
+
+    // A thin triangle can lie between the backtraced point and this voxel.
+    uint feed = local;
+    [unroll]
+    for (int j=1; j<=3; ++j)
+    {
+        int3 p = (int3)floor((uv-delta*(j/3.0))*_Grid.xyz);
+        if (all(p>=0) && all(p<(int3)_Grid.xyz)) feed = max(feed,_Source[p]);
+    }
+    float fuel = (feed>>16)/65534.0;
+    float soot = (feed & 255u)/128.0;
+    // Keep pockets of spent and unlit wood among the updrafts.
+    float3 bed = meters*float3(.82,.38,.82) + float3(.024,-.197,.008)*t + ripple.yzx*.09;
+    float4 pores = _Pattern.SampleLevel(sampler_Pattern,bed,0)-.5;
+    float energy = .478 + pores.x*1.32 + eddy.x*.66 + ripple.w*.59 + ripple.y*.24 + lobe.y*.52;
+    // Expose the first licking flames even when only a few triangles have ignited.
+    float supply = fuel * (.31+.69*sqrt(_Burn.x)) * (.12+.90*smoothstep(.19,.82,energy));
+    // A fading coal continues to smoke without becoming a new hot surface.
+    float detached = 0;
+    if (_FlowStep.w > 0)
+    {
+        // Falling wood outruns the column. Rebuild the short flame root on
+        // its moving contact and let gas left in the air cool much faster.
+        float3 world = _Lower.xyz + uv*_Extent.xyz;
+        float root = 0, nearest = 100;
+        [loop]
+        for (int k=0;k<_Count;k++)
+        {
+            float3 gap = (world-_Contacts[k].xyz)/_Burn.w;
+            float above = max(0,gap.y);
+            gap.xz -= min(.21,above)*(_Drift.xz/_Burn.w + swirl.xz*.52);
+            float width = max(_Contacts[k].w/_Burn.w*.98,.102);
+            float d = dot(gap.xz,gap.xz) + gap.y*gap.y*(gap.y > 0 ? .22 : .62);
+            nearest = min(nearest,d);
+            root = max(root,1-smoothstep(.24,1.29,d/(width*width)));
+        }
+        detached = smoothstep(.018,.082,nearest)*smoothstep(.03,.36,1-_Burn.x);
+        supply = max(supply,root*(.97+.21*eddy.g+.20*ripple.b+.077*lobe.x));
+        supply *= smoothstep(.065,.53,_Burn.x);
+    }
+    else if (_Count>0) supply *= smoothstep(0,.56,_Burn.x);
+    if (local == 0 && _FlowStep.y > 0 && v.x+v.y > .001)
+    {
+        // Entrain hot gas from the two sides of the curl. A thin upright face
+        // otherwise reads as a flat image when the wind runs parallel to the wood.
+        float2 offset = (.5+abs(swirl.xz))*1.52/_Grid.xz;
+        offset.y *= sign(eddy.x);
+        float4 side = max(_Previous.SampleLevel(sampler_Previous,from+float3(offset.x,0,offset.y),0),
+                          _Previous.SampleLevel(sampler_Previous,from-float3(offset.x,0,offset.y),0));
+        v = max(v,side*min(.87,.68+dt*4.6));
+    }
+    float temp = max(v.x - dt * (.94 + eddy.z*.75 + ripple.y*.53 + 2.49*detached),supply);
+    float cool = saturate((v.x-.025)*4) * saturate(1.2-v.x);
+    // Hot gases, rising carbon and pale entrained ash travel separately in RGB.
+    // The core rises fast. Its cooler shell expands and rolls the other way.
+    // A newly exposed fracture vents through its hottest moving fragment.
+    // Shear the remaining column toward the solid side. The loop slows at
+    // the edge, rises and curls back. No impulse is sent to Physics.
+    float3 spill = 0;
+    float clearAir = 0, shed = 0;
+    if (_FlowStep.w > 0 && _Count > 0)
+    {
+        float2 joint = (_Vent.xz-_Lower.xz)/_Extent.xz;
+        float2 side = (.5-joint)*_Extent.xz;
+        float2 localAir = (uv.xz-joint)*_Extent.xz;
+        float radius = min(_Extent.x,_Extent.z);
+        if (dot(side,side)<radius*radius*.0016) side = localAir;
+        side *= rsqrt(.00001+dot(side,side));
+        float distanceOut = dot(localAir,side)/radius;
+        // A low breach draws in air immediately and rolls a broad vortex.
+        // Hot fragments released higher up first trail fine smoke in their wake.
+        float elevated = smoothstep(.055,.33,(_Vent.y-_Lower.y)/_Extent.y);
+        float ahead = max(_Vent.w - .26*elevated,0);
+        float draw = smoothstep(0,.32,ahead);
+        float suction = _FlowStep.w*(.16+.86*draw);
+        float3 axis = float3(side.x,0,side.y);
+        float wave = .36*lobe.y+.13*eddy.z;
+        float slant = sin(uv.y*10.36-ahead*4.16+wave);
+        float rim = smoothstep(.14,.50,distanceOut+.15*lobe.x-.085*wave);
+        float high = uv.y + wave*.29;
+        float crown = .51+.23*saturate(ahead*1.23);
+        float curl = smoothstep(crown-.13,crown+.14,high);
+        float lift = smoothstep(.21,.61,high);
+        float3 roll = axis * (1.19-.89*rim-1.25*curl+.38*lobe.y+.46*lift*slant);
+        roll.y = (.15+1.17*rim)*(1-1.04*curl) + .32*wave;
+        float3 torn = axis*(.86+.34*lobe.z-.44*rim-.33*curl);
+        torn += swirl.zxy*1.24;
+        torn.y += .27+.54*rim+.27*ripple.w;
+        spill = lerp(roll,torn,elevated)*suction;
+        clearAir = (1-smoothstep(.024,.35,distanceOut+.14*lobe.x+.077*eddy.g))*suction;
+        float split = smoothstep(-.39,.32,.09+lobe.y+eddy.x+.56*ripple.g);
+        shed = elevated*smoothstep(.06,.42,_Vent.w)*lift*(.07+.93*split);
+    }
+    float advected = 0, halo = 0;
+    if (_FlowStep.y > 0)
+    {
+        float2 radial = meters.xz*rsqrt(.033+dot(meters.xz,meters.xz));
+        float2 turn = float2(-radial.y,radial.x)*_Drift.w;
+        float3 draft = _Drift.xyz / _Burn.w;
+        float3 up = lerp(draft,velocity,.74);
+        up.xz += turn*(.155+.25*eddy.z);
+        up.y += .16+.14*center.y;
+        up += spill*.92;
+        float3 back = uv-up*(dt*_Burn.w)/_Extent.xyz;
+        if (all(back>0) && all(back<1))
+            advected = lerp(v.y,_Previous.SampleLevel(sampler_Previous,back,0).y,.90);
+        float3 drift = lerp(draft,velocity,.43);
+        drift.y += .14 + ripple.g*.31 + lobe.y*.38;
+        drift.xz += radial*.16 + outside*.47 - turn*(.23+.21*lobe.x);
+        drift.xz += float2(lobe.z,-lobe.x)*.77*_Drift.w;
+        drift += spill*1.11;
+        float3 rolled = uv-drift*(dt*_Burn.w)/_Extent.xyz;
+        if (all(rolled>0) && all(rolled<1))
+            halo = _Previous.SampleLevel(sampler_Previous,rolled,0).z;
+    }
+    float smoke = max(0, advected*(1-dt*.405) - .014*dt);
+    smoke += dt*(cool*1.85 + supply*.24) * (1.12+eddy.w*1.31) * max(v.w,soot);
+    // Cooler, oxygen-starved pockets release soot even between very hot tongues.
+    float rich = (1-smoothstep(.17,.64,energy))*fuel;
+    float envelope = max(max(smoke,liftedAsh),(supply*.146 + rich*.19)*soot);
+    envelope = max(envelope,fuel*_FlowStep.w*(.55+.62*pores.y));
+    // Release ash where ambient air mixes into a hot pocket. No extra grid.
+    float churn = smoothstep(.022,.21,envelope)*(1-smoothstep(.23,.84,envelope));
+    float peeling = saturate(length(outside)*2.42 + (.41+.71*pores.w));
+    halo = max(0,halo*(1-dt*1.26) - .038*dt);
+    halo += dt*(churn*peeling*.63 + .097*cool*max(soot,v.w));
+    halo = max(halo,liftedAsh*.76);
+    envelope *= exp2(-dt*(3.76*clearAir+7.14*shed));
+    halo *= exp2(-dt*(6.9*clearAir+6.28*shed));
+    float3 edge = saturate(min(uv,1-uv)*float3(13,11,13));
+    // A bottom fade extinguishes a low, horizontal fuel bed before the first parcel rises.
+    float fade = edge.x*saturate((1-uv.y)*11)*edge.z;
+    _State[i] = float4(temp*fade, min(1.5,envelope)*fade, min(.78,halo)*fade, max(soot,v.w*(1-.32*dt)));
+}
