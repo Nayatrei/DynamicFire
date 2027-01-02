@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+
+- The Timber hearth sample has real firewood: six different oak logs, whole, halved and split into wedges, with bark, torn grain, knots, year rings and drying cracks. They rest on each other.
+- Burnt wood breaks into blocks of charcoal with depth of their own, the cracks between them glow while it burns, and a film of ash settles as the fire dies. Planks, gates and broken beams char the same way.
+- Char takes the light of the scene. It follows the sun, the shadows and the normal map of the surface below instead of having one fixed colour.
+
+The sample grows by about 8 MB. All fires together share one more 1 MB texture.
+
 ## 1.1.0
 
 Look
