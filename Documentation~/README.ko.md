@@ -33,4 +33,6 @@ https://github.com/Nayatrei/DynamicFire.git#v1.0.0
 
 Unity 6000.3과 URP 17.3을 기준으로 합니다. 카메라나 URP 설정에서 **Depth Texture**를 켜세요. 컴퓨트 셰이더, 쓰기 가능한 3D 텍스처와 픽셀 셰이더의 임의 쓰기가 필요합니다. **DynamicFire.Supported**로 지원 여부를 확인할 수 있습니다. 여러 개를 함께 쓸 때는 Low부터 시작하세요. 임의의 버텍스 변형이나 절차적 투명도는 자동으로 재현되지 않습니다.
 
-소스는 공개되어 있으며 별도 이용 라이선스는 부여하지 않았습니다.
+## 라이선스
+
+[MIT 라이선스](../LICENSE.md)입니다. 저작권자는 Genesis Frameworks입니다.

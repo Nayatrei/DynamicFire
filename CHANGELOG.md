@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.0
+
+- The package is now under the MIT License.
+
 ## 1.0.0
 
 - Attach a reversible fire preview to a mesh or a skinned character.

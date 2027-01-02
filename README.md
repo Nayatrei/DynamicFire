@@ -80,4 +80,4 @@ Dispose of the renderers and airborne simulation when their owner is disabled. U
 
 ## License
 
-This is a public source release. No separate license has been granted.
+[MIT](LICENSE.md). Copyright (c) 2027 Genesis Frameworks.
