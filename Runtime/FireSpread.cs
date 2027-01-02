@@ -17,6 +17,9 @@ namespace Genesis.Flame
             public bool Lit => heat >= 1f && wear < 1f && fuel != Fuel.None;
         }
 
+        /// <summary>Water a burning cell takes before it goes out.</summary>
+        public const float Douse = .3f;
+
         public int Width { get; }
         public int Depth { get; }
         public int Active { get; private set; }
@@ -91,6 +94,9 @@ namespace Genesis.Flame
             return true;
         }
 
+        /// <summary>Add water around a point. Amounts add up: a burning cell goes out once it has taken
+        /// <see cref="Douse"/>, and less only slows it. At .76 and above nothing can light until it dries.
+        /// Returns how many cells went out.</summary>
         public int Wet(Vector3 point, float radius, float amount)
         {
             if (radius<=0 || amount<=0) return 0;
@@ -103,10 +109,13 @@ namespace Genesis.Flame
                 float dx=Mathf.Max(0,Mathf.Abs(delta.x)-spacing*.5f);
                 float dz=Mathf.Max(0,Mathf.Abs(delta.z)-spacing*.5f);
                 if (dx*dx+dz*dz>radius*radius) continue;
-                bool was=c.Lit;
-                c.wet=Mathf.Max(c.wet,Mathf.Clamp01(amount));
-                c.heat *= 1-c.wet;
-                if (was && !c.Lit) { Active--; quenched++; }
+                float water=Mathf.Clamp01(amount);
+                c.wet=Mathf.Min(1,c.wet+water);
+                if (c.Lit)
+                {
+                    if (c.wet>=Douse) { c.heat=1-c.wet; Active--; quenched++; }
+                }
+                else c.heat *= 1-water;
                 Settled=false;
             }
             return quenched;
