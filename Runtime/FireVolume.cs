@@ -102,6 +102,11 @@ namespace Genesis.Flame
         int ticks;
         Vector4 vent;
         float struckAt = -1, impactSpeed;
+        // Where the light of this fire was drawn last, with its reach in w, and how strong it was.
+        static readonly List<FireVolume> all = new List<FireVolume>();
+        Vector4 lamp;
+        float power;
+        int shone = -2;
         static readonly Unity.Profiling.ProfilerMarker StepMarker = new Unity.Profiling.ProfilerMarker("Genesis.DynamicFire.Submit");
         bool primed;
         internal bool Active => primed;
@@ -145,6 +150,7 @@ namespace Genesis.Flame
         internal FireVolume()
         {
             AcquirePattern();
+            all.Add(this);
             projection = Make("FireSource");
             charred = Make("FireChar");
             body = Make("FireBody");
@@ -240,6 +246,20 @@ namespace Genesis.Flame
             return Mathf.Lerp(size*.05f,far*1.12f*slow+size*.05f,Mathf.Pow(Mathf.Clamp01(spread),1.5f));
         }
 
+        // The light multiplies the colour already on screen, so three fires side by side would
+        // multiply one another and bleach the ground. Share it out to what their sum would give.
+        float Share()
+        {
+            float others = 0;
+            foreach (var v in all)
+            {
+                if (v == this || Time.frameCount-v.shone > 1) continue;
+                float gap = ((Vector3)(v.lamp-lamp)).magnitude/(.5f*(v.lamp.w+lamp.w));
+                if (gap < 1) others += 2.1f*v.power*(1-gap)*(1-gap);
+            }
+            return others > .01f ? Mathf.Log(1+others)/others : 1;
+        }
+
         internal void Display(List<FireSkin> skins, Bounds bounds, int layer, Blaze fire, Quality level,
             DynamicFire.Look look, float dt)
         {
@@ -332,6 +352,8 @@ namespace Genesis.Flame
                 float flicker = .82f+.42f*(Mathf.PerlinNoise(17f,clock*4.14f)-.5f)+
                     .125f*Mathf.Sin(12.7f*clock)+.068f*Mathf.Sin(20.8f*clock);
                 float intensity = heat*look.light*(.29f+.71f*open)*flicker;
+                lamp = new Vector4(at.x,at.y,at.z,radius); power = intensity; shone = Time.frameCount;
+                intensity *= Share();
                 bounce.SetVector(Lamp,new Vector4(at.x,at.y,at.z,1f/radius));
                 bounce.SetVector(Tint,new Vector4(4.15f*look.tint.r,1.60f*look.tint.g,.217f*look.tint.b,0)*intensity);
                 var light = rp;
@@ -542,6 +564,7 @@ namespace Genesis.Flame
         }
         public void Dispose()
         {
+            all.Remove(this);
             ReleaseGrid();
             commands.Release();
             origins.Release(); embers.Release(); span.Release();
