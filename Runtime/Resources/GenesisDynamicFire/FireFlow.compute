@@ -1,6 +1,7 @@
 // One small world-up grid per fire. Surface capture and the contact feed share the same transport.
 #pragma kernel Noise
 #pragma kernel Strands
+#pragma kernel Blocks
 #pragma kernel Clear
 #pragma kernel Contact
 #pragma kernel Transport
@@ -128,6 +129,29 @@ void Strands(uint3 i : SV_DispatchThreadID)
     float ridge = (1-abs(flow(q,4))*2.3)*.52 + (1-abs(flow(q+.31,8))*2.3)*.31 + (1-abs(flow(q+.67,16))*2.3)*.17;
     _WritePattern[i] = saturate(float4(puff(p),puff(frac(p+float3(-.018,.062,-.014))),
         ridge*1.5-.36,.5+flow(p+.43,4)*.78+flow(p+.11,8)*.34));
+}
+
+// Charred wood breaks into blocks. Alpha is the distance to the nearest crack in cells and the
+// colour the way towards it, so one read gives both the depth and the slope of the surface.
+[numthreads(4,4,4)]
+void Blocks(uint3 i : SV_DispatchThreadID)
+{
+    const uint period = 8;
+    float3 p = (i+.5)/64*period;
+    uint3 cell = (uint3)p;
+    float3 f = frac(p), first = 0, second = 0;
+    float near = 9, next = 9;
+    [loop]
+    for (uint k=0;k<27;k++)
+    {
+        int3 o = int3(k%3,(k/3)%3,k/9)-1;
+        float3 d = o + .24+.52*corner((uint3)((int3)cell+o+(int)period),period).xyz - f;
+        float r = dot(d,d);
+        if (r < near) { next = near; second = first; near = r; first = d; }
+        else if (r < next) { next = r; second = d; }
+    }
+    float3 across = normalize(second-first);
+    _WritePattern[i] = float4(across*.5+.5,saturate(dot((first+second)*.5,across)*2));
 }
 
 [numthreads(4,4,4)]

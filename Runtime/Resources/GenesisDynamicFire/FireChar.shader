@@ -5,6 +5,7 @@ Shader "Hidden/GenesisDynamicFire/FireChar"
         _FireMask("Opacity", 2D) = "white" {}
         [HideInInspector] _Pattern ("Char and embers", 3D) = "" {}
         [HideInInspector] _Weave ("Cracks", 3D) = "" {}
+        [HideInInspector] _Blocks ("Blocks of charred wood", 3D) = "" {}
     }
     SubShader
     {
@@ -30,13 +31,22 @@ Shader "Hidden/GenesisDynamicFire/FireChar"
             float _ScarCount;
             float _CutFace;
             float4 _Fibre;
-            sampler3D _Weave;
+            sampler3D _Weave, _Blocks;
+            // Set by the Universal Render Pipeline for every camera.
+            float4 _MainLightPosition, _MainLightColor, _GlossyEnvironmentColor;
 
             Hide vert(Mesh v)
             {
                 Hide o = hide(v);
                 o.position = UnityObjectToClipPos(v.vertex);
                 return o;
+            }
+
+            // Light that falls on a surface facing this way: sky, sun and the fire around it.
+            float3 lightOn(float3 n, float3 flames)
+            {
+                return _GlossyEnvironmentColor.rgb*(1+.35*n.y) +
+                    _MainLightColor.rgb*saturate(dot(n,_MainLightPosition.xyz)) + flames*(.55+.45*n.y) + .002;
             }
 
             float4 frag(Hide i) : SV_Target
@@ -54,6 +64,20 @@ Shader "Hidden/GenesisDynamicFire/FireChar"
                 // Cracks across and along the fibres.
                 float3 vein = p*3.1-_Fibre.xyz*(dot(p,_Fibre.xyz)*1.3*_FuelType.z)+split.yzx*.22+ash.xyz*.05;
                 float crack = tex3D(_Weave,vein).b*.62+tex3D(_Weave,vein*2.3+knots.zxy*.2).b*.38;
+
+                // Charred wood shrinks into blocks: longer along the fibres, about two centimetres wide on a log.
+                float3 fibre = _Fibre.xyz*_FuelType.z;
+                float3 cell = i.grain/clamp(_Head.w*.145,.015,.05)+_Piece.xyz*8;
+                cell += (knots.xyz-.5)*1.1-fibre*(dot(cell,fibre)*.52);
+                float4 block = tex3D(_Blocks,cell/8), chip = tex3D(_Blocks,cell*.345+ash.xyz*.03);
+                // Soot on stone or metal stays smooth, and from far away a block is smaller than a pixel.
+                float clear = saturate(1.7-1.9*length(fwidth(cell))), cracked = clear*_FuelType.z;
+                float2 gap = float2(block.w,chip.w)/(float2(.16,.20)*(.45+1.3*split.g));
+                float2 wall = exp2(-gap*gap*2.2);
+                float groove = max(wall.x,wall.y*.62)*cracked;
+                float3 tilt = (block.xyz-.5)*wall.x*min(gap.x,1)*3.4+(chip.xyz-.5)*wall.y*min(gap.y,1)*1.7+(ash.xyz-.5)*.34;
+                tilt = mul((float3x3)unity_ObjectToWorld,tilt-fibre*(dot(tilt,fibre)*.52));
+                float3 facing = normalize(s.normal+(tilt-s.normal*dot(tilt,s.normal))*cracked);
 
                 float slow = drag(s);
                 float ragged = (knots.r-.5)*.15+(ash.b-.5)*.10;
@@ -76,18 +100,35 @@ Shader "Hidden/GenesisDynamicFire/FireChar"
                 clip(scorch-.004);
 
                 float grain = ash.r*.54 + pores*.23 + knots.g*.23;
-                float black = saturate(_FuelType.x*_Burn.z*(1.25-.64*grain));
-                // Wood turns brown, then black, then a pale film of ash lies on the oldest coal.
-                float3 coal = float3(.050,.039,.033)*grain*grain + .003;
-                coal *= (1-.75*smoothstep(.70,.90,crack))*(.62+.38*s.normal.y);
-                float film = smoothstep(.95,2.6,age)*smoothstep(.50,.70,split.b*.5+pores*.28+ash.r*.22)*_FuelType.x;
-                coal = lerp(coal,float3(.092,.086,.082)*(.3+1.1*pores),film*.5*(1-smoothstep(.66,.84,crack)));
-                float3 brown = float3(.060,.027,.011)*(.5+grain);
-                float cover = lerp(.62*scorch*saturate(_FuelType.x*_Burn.z),black,burn);
+                float charred = saturate(_FuelType.x*_Burn.z);
+                float3 flames = _FireTint.rgb*float3(1,.42,.11)*(_Glow*.9*worn);
+                float3 here = lightOn(s.normal,flames), there = lightOn(facing,flames);
+                const float3 weigh = float3(.3,.59,.11);
+                // Coal swallows more than nine tenths of the light. What comes through is the lit surface itself, so
+                // its own relief, the shadows and every lamp of the scene go on working on the burnt skin.
+                float relief = clamp(dot(there,weigh)/dot(here,weigh),.2,2.4)*(1-.9*max(groove,.5*smoothstep(.72,.92,crack)));
+                float through = .042*relief*(.55+.9*grain);
+                float3 halfway = normalize(_MainLightPosition.xyz+normalize(_WorldSpaceCameraPos-i.world)+1e-4);
+                float gloss = pow(saturate(dot(facing,halfway)),26)*saturate(dot(facing,_MainLightPosition.xyz))*(1-groove)*.085;
+                float3 coal = (.006+.014*grain)*there*relief+gloss*_MainLightColor.rgb;
+                // A pale film of ash lies on the oldest coal, most of it on top and along the rims of the blocks.
+                float rim = saturate(block.w*3.2)*exp2(-pow(block.w*2.6,2));
+                float film = smoothstep(.8,2.6,age)*(1-.65*saturate(_Glow))*(.25+.75*saturate(.25+facing.y))*(1-.9*groove)*
+                    smoothstep(.53,.74,split.b*.44+knots.a*.17+pores*.25+ash.r*.14+rim*.05)*_FuelType.x;
+                coal = lerp(coal,there*float3(.31,.295,.28)*(.55+.9*pores),film*.54);
+                through *= 1-film*.54;
+                through = lerp(1,through,charred);
+                coal *= charred;
+                // Wood turns brown before it turns black.
+                float stain = .68*scorch*charred;
+                float3 brown = there*float3(.075,.034,.014)*(.5+grain);
+                float cover = lerp(stain,1-through,burn);
+                float3 skin = lerp(brown*stain,coal,burn);
 
                 // Charred wood splits. The cracks show the heat inside.
                 float phase = _FlowTime*4.5 + knots.g*16;
-                float deep = smoothstep(.77,.96,crack);
+                float deep = lerp(smoothstep(.77,.96,crack),
+                    lerp(.17,smoothstep(.55,.97,groove),clear)*smoothstep(.30,.62,knots.b*.6+split.r*.4),_FuelType.z);
                 float ember = smoothstep(.60,.76,ash.g*.52 + knots.z*.24 + pores*.24 + sin(phase)*.05);
                 float pocket = live>0 ? pockets(s,_FlowTime) : 0;
                 float flame = live>0 ? flaming(live,pocket) : 0;
@@ -99,15 +140,15 @@ Shader "Hidden/GenesisDynamicFire/FireChar"
                 // The fracture plane is hotter. Break up its advancing red seams with
                 // fine grain fixed to the moving piece, not the world-space smoke.
                 float remnant = _Coals*_FuelType.x*(.085+.915*_CutFace)*(.85+.15*sin(phase*1.7));
-                float hollow = smoothstep(.31,.68,split.g*.68+knots.a*.32);
+                float hollow = smoothstep(.34,.72,split.g*.62+knots.a*.38);
                 float hot = 1-smoothstep(.009,.058,abs(ash.g*.60+knots.r*.25+pores*.15-.55));
-                float seam = smoothstep(.56,.94,crack);
-                fire = fire*(1-coals) + remnant*(.035*grain+hollow*(deep*1.9+seam*seam*.75+hot*.30+ember*(.25+.5*pores)))*_Look.w;
+                float seam = lerp(smoothstep(.56,.94,crack),groove,_FuelType.z);
+                fire = fire*(1-coals) + remnant*(.035*grain+hollow*(deep*1.9+seam*seam*lerp(.75,.22,_FuelType.z)+hot*.30+ember*(.25+.5*pores)))*_Look.w;
                 // Dull red in the depth of a crack, orange where the air reaches it.
                 float3 light = _FireTint.rgb*lerp(float3(1.5,.115,.010),float3(3.0,.72,.10),saturate(fire*fire*.9))*fire;
                 float alpha = saturate(max(cover,saturate(fire)));
                 // The surface under this layer is already in the fog.
-                return float4(lerp(unity_FogColor.rgb,lerp(brown,coal,burn)+light,airAt(i.world)),alpha);
+                return float4(lerp(unity_FogColor.rgb,skin/max(alpha,.02)+light,airAt(i.world)),alpha);
             }
             ENDHLSL
         }

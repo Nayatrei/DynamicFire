@@ -73,7 +73,7 @@ namespace Genesis.Flame
         }
 
         static int users;
-        static RenderTexture pattern, weave;
+        static RenderTexture pattern, weave, blocks;
         internal static Texture Strands => weave;
         static Mesh cube, sparks;
         static ComputeShader solver;
@@ -143,6 +143,11 @@ namespace Genesis.Flame
                 int strands = solver.FindKernel("Strands");
                 solver.SetTexture(strands,"_WritePattern",weave);
                 solver.Dispatch(strands,16,16,16);
+                blocks = Texture(64,64,64,GraphicsFormat.R8G8B8A8_UNorm,"Char blocks");
+                blocks.wrapMode = TextureWrapMode.Repeat;
+                int split = solver.FindKernel("Blocks");
+                solver.SetTexture(split,"_WritePattern",blocks);
+                solver.Dispatch(split,16,16,16);
             }
             return pattern;
         }
@@ -159,6 +164,7 @@ namespace Genesis.Flame
             projection.SetTexture(Pattern,pattern);
             charred.SetTexture(Pattern,pattern);
             charred.SetTexture(Weave,weave);
+            charred.SetTexture("_Blocks",blocks);
             body.SetTexture(Pattern,pattern);
             body.SetTexture(Weave,weave);
             body.SetBuffer(Span,span);
@@ -577,7 +583,7 @@ namespace Genesis.Flame
             if (--users == 0)
             {
                 FireDepth.Close();
-                Free(sparks); Release(ref pattern); Release(ref weave);
+                Free(sparks); Release(ref pattern); Release(ref weave); Release(ref blocks);
                 solver = null; cube = sparks = null;
             }
         }
