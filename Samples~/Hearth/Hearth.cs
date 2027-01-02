@@ -86,7 +86,8 @@ namespace Genesis.Flame.Samples
                 fire.Extinguish();
                 cooled = true;
             }
-            if (time < 9f) return;
+            // The flames and then the smoke go first, and the black logs are left for a moment.
+            if (time < 11f) return;
             fire.ResetFire();
             time = 0;
             lit = cooled = false;
