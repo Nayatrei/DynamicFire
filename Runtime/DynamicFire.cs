@@ -83,6 +83,10 @@ namespace Genesis.Flame
         Surface appliedMaterial;
         bool loadedChildren;
 
+        struct Near { public Renderer renderer; public Collider collider; }
+        readonly List<Near> near = new List<Near>();
+        int scanned = -1;
+
         protected override void OnEnable()
         {
             dirty = true;
@@ -112,8 +116,9 @@ namespace Genesis.Flame
         }
 
         void OnValidate() => burn = Mathf.Clamp01(burn);
-        void OnTransformChildrenChanged() => dirty = true;
-        public void Refresh() => dirty = true;
+        void OnTransformChildrenChanged() => Refresh();
+        /// <summary>Call after swapping a mesh, a material or a collider at runtime.</summary>
+        public void Refresh() { dirty = true; scanned = -1; }
 
 #if UNITY_EDITOR
         double repaint;
@@ -149,7 +154,7 @@ namespace Genesis.Flame
         {
             if (!isActiveAndEnabled || !Application.IsPlaying(gameObject)) return false;
             if (receiver) return receiver.isActiveAndEnabled && receiver.TryIgnite(point,radius,source);
-            if (contact || radius <= 0) return false;
+            if (contact || radius <= 0 || !Reaches(point,radius)) return false;
             Gather();
             float reach = radius*radius;
             bool found = false;
@@ -170,6 +175,28 @@ namespace Genesis.Flame
             contact = true;
             burn = .025f;
             return true;
+        }
+
+        static readonly Predicate<Near> Gone = n => !n.renderer;
+
+        // Every igniter asks every fire in the scene. Compare bounds before building anything.
+        bool Reaches(Vector3 point, float radius)
+        {
+            if (scanned != transform.hierarchyCount || near.Exists(Gone))
+            {
+                near.Clear();
+                if (includeChildren) GetComponentsInChildren(true,renderers); else GetComponents(renderers);
+                foreach (var r in renderers)
+                    if (r is MeshRenderer || r is SkinnedMeshRenderer)
+                        near.Add(new Near { renderer = r, collider = r.GetComponent<Collider>() });
+                renderers.Clear();
+                scanned = transform.hierarchyCount;
+            }
+            float reach = radius*radius;
+            foreach (var n in near)
+                if (n.renderer && n.renderer.bounds.SqrDistance(point) <= reach ||
+                    n.collider && n.collider.enabled && n.collider.bounds.SqrDistance(point) <= reach) return true;
+            return false;
         }
 
         public override float HeatAt(Vector3 point, float reach)
