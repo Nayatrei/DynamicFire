@@ -11,16 +11,21 @@ Shader "Hidden/GenesisDynamicFire/FireAsh"
             #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
-            #include "UnityCG.cginc"
+            #pragma multi_compile_instancing
+            #pragma multi_compile_fog
+            #include "FireAir.cginc"
             sampler3D _Pattern;
             sampler2D _BurnMap;
             float4 _Look, _Tint, _BurnMap_TexelSize;
             float _Clock;
-            struct Varyings { float4 pos:SV_POSITION; float3 world:TEXCOORD0; float2 uv:TEXCOORD1; };
-            Varyings vert(float4 v:POSITION,float2 uv:TEXCOORD0)
+            struct Ground { float4 vertex:POSITION; float2 uv:TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct Varyings { float4 pos:SV_POSITION; float3 world:TEXCOORD0; float2 uv:TEXCOORD1; UNITY_VERTEX_OUTPUT_STEREO };
+            Varyings vert(Ground v)
             {
                 Varyings o;
-                o.world=v.xyz; o.pos=UnityWorldToClipPos(v.xyz); o.uv=uv;
+                UNITY_SETUP_INSTANCE_ID(v);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                o.world=v.vertex.xyz; o.pos=UnityWorldToClipPos(o.world); o.uv=v.uv;
                 return o;
             }
             float4 frag(Varyings i):SV_Target
@@ -38,6 +43,7 @@ Shader "Hidden/GenesisDynamicFire/FireAsh"
                 float soot=saturate(.56*vein.z+.32*fleck.x+.19*grit.b);
                 float3 c=lerp(float3(.009,.006,.005),float3(.076,.058,.047),soot*soot);
                 c+=_Tint.rgb*float3(2.6,.48,.032)*lively*_Look.z;
+                c=lerp(unity_FogColor.rgb,c,airAt(i.world));
                 return float4(c,saturate(max(bed.r*.61,amount*_Look.w*(.96-.16*grit.x-.19*vein.z))));
             }
             ENDHLSL

@@ -14,12 +14,14 @@ Shader "Hidden/GenesisDynamicFire/BurnCollapse"
             #pragma target 3.5
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile_instancing
             #pragma multi_compile_fog
             #include "UnityCG.cginc"
 
             float4 _Fall, _Split;
             sampler3D _Pattern;
             sampler2D _Wood;
+            struct Beam { float4 vertex:POSITION; float3 normal:NORMAL; float2 uv:TEXCOORD0; float4 beam:TEXCOORD2; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings
             {
                 float4 pos:SV_POSITION;
@@ -29,17 +31,21 @@ Shader "Hidden/GenesisDynamicFire/BurnCollapse"
                 UNITY_FOG_COORDS(3)
                 float4 timber:TEXCOORD4;
                 float2 uv:TEXCOORD5;
+                UNITY_VERTEX_OUTPUT_STEREO
             };
-            Varyings vert(float4 v:POSITION,float3 normal:NORMAL,float2 uv:TEXCOORD0,float4 beam:TEXCOORD2)
+            Varyings vert(Beam b)
             {
                 Varyings o;
+                UNITY_SETUP_INSTANCE_ID(b);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                float4 v=b.vertex;
                 float3 p=mul(unity_ObjectToWorld,v).xyz;
                 o.grain=v.xyz*float3(length(unity_ObjectToWorld._m00_m10_m20),
                                      length(unity_ObjectToWorld._m01_m11_m21),
                                      length(unity_ObjectToWorld._m02_m12_m22));
-                o.normal=UnityObjectToWorldNormal(normal);
-                o.timber=beam;
-                o.uv=uv;
+                o.normal=UnityObjectToWorldNormal(b.normal);
+                o.timber=b.beam;
+                o.uv=b.uv;
                 o.side=dot(_Split,v);
                 o.pos=UnityWorldToClipPos(p);
                 UNITY_TRANSFER_FOG(o,o.pos);

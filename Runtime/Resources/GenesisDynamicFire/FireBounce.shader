@@ -14,26 +14,32 @@ Shader "Hidden/GenesisDynamicFire/FireBounce"
             #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
-            #include "UnityCG.cginc"
+            #pragma multi_compile_instancing
+            #pragma multi_compile_fog
+            #include "FireAir.cginc"
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _Lamp, _FireTint;
             CBUFFER_END
             UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);
             float4 _CameraDepthTexture_TexelSize;
-            struct Screen { float4 position : SV_POSITION; float3 world : TEXCOORD0; float4 screen : TEXCOORD1; };
+            struct Box { float4 vertex : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct Screen { float4 position : SV_POSITION; float3 world : TEXCOORD0; float4 screen : TEXCOORD1; UNITY_VERTEX_OUTPUT_STEREO };
 
-            Screen vert(float4 vertex : POSITION)
+            Screen vert(Box v)
             {
                 Screen o;
-                o.world = mul(unity_ObjectToWorld,vertex).xyz;
-                o.position = UnityObjectToClipPos(vertex);
+                UNITY_SETUP_INSTANCE_ID(v);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                o.world = mul(unity_ObjectToWorld,v.vertex).xyz;
+                o.position = UnityObjectToClipPos(v.vertex);
                 o.screen = ComputeScreenPos(o.position);
                 return o;
             }
 
             float4 frag(Screen input) : SV_Target
             {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
                 clip(_CameraDepthTexture_TexelSize.z-8);
                 float depth = SAMPLE_DEPTH_TEXTURE_PROJ(_CameraDepthTexture,UNITY_PROJ_COORD(input.screen));
                 float3 ray = input.world-_WorldSpaceCameraPos;
@@ -60,7 +66,9 @@ Shader "Hidden/GenesisDynamicFire/FireBounce"
                 float3 high = toFire+float3(0,.29,0);
                 float upper = saturate(-toFire.y*4.1)*(1-abs(n.y));
                 fill += .56*upper*(.29+.71*cosine)*(1-d2)/(1+4.5*dot(high,high));
-                return float4(_FireTint.rgb*fill,0);
+                // The receiver has taken on fog once and is multiplied by this light.
+                float air = airAt(world);
+                return float4(_FireTint.rgb*fill*air*air,0);
             }
             ENDHLSL
         }
