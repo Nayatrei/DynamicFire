@@ -238,6 +238,8 @@ void Transport(uint3 i : SV_DispatchThreadID)
     float3 bed = meters*float3(.82,.38,.82) + float3(.024,-.197,.008)*t + ripple.yzx*.09;
     float4 pores = _Pattern.SampleLevel(sampler_Pattern,bed,0)-.5;
     float energy = .478 + pores.x*1.32 + eddy.x*.66 + ripple.w*.59 + ripple.y*.24 + lobe.y*.52;
+    // A few contacts on the ground have no surface behind them to fill the gaps.
+    if (_Grid.w > 0) energy += .15;
     // Expose the first licking flames even when only a few triangles have ignited.
     float supply = fuel * (.31+.69*sqrt(_Burn.x)) * (.12+.90*smoothstep(.19,.82,energy)) * _Feed;
     // A fading coal continues to smoke without becoming a new hot surface.
@@ -259,10 +261,12 @@ void Transport(uint3 i : SV_DispatchThreadID)
             root = max(root,1-smoothstep(.24,1.29,d/(width*width)));
         }
         detached = smoothstep(.018,.082,nearest)*smoothstep(.03,.36,1-_Burn.x);
-        supply = max(supply,root*(.97+.21*eddy.g+.20*ripple.b+.077*lobe.x));
+        // Each piece burns in tongues that come and go, not as one bar of flame.
+        float lick = smoothstep(.22,.74,energy+.10);
+        supply = max(supply,root*(.10+.62*lick+.18*eddy.g+.16*ripple.b));
         supply *= smoothstep(.065,.53,_Burn.x);
     }
-    else if (_Count>0) supply *= smoothstep(0,.56,_Burn.x);
+    else if (_Count>0) supply *= smoothstep(0,.56,_Burn.x)*lerp(.34,1,smoothstep(.30,.86,energy));
     if (local == 0 && _FlowStep.y > 0 && v.x+v.y > .001)
     {
         // Entrain hot gas from the two sides of the curl. A thin upright face

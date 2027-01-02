@@ -42,16 +42,22 @@ Shader "Hidden/GenesisDynamicFire/FireFront"
                 float3 toEye=_WorldSpaceCameraPos-vertex.xyz;
                 float distanceToEye=length(toEye);
                 float3 axis=normalize(cross(float3(0,1,0),toEye)+float3(1e-4,0,0));
-                float seed=frac(dot(vertex.xz,float2(3.10991,6.7303)));
+                // Cells lie on a lattice. Shake the tongues out of it, or rows show from above.
+                float3 dice=frac(vertex.xzx*float3(.1031,.1030,.0973)*8.17);
+                dice+=dot(dice,dice.yzx+33.33);
+                dice=frac((dice.xxy+dice.yzz)*dice.zyx);
+                float seed=dice.x;
                 float t=uv.y;
                 float width=_Spacing*(1.32+.85*seed);
                 float flicker=sin(3.1*_Clock+seed*69)*.12;
-                float body=lerp(1.63,1.18,saturate(e.w))*(.63+.8*seed+flicker)*_Spacing*_Rise;
+                // The leading edge stands tall. What has burned for a while sinks to the ground.
+                float young=1-.55*smoothstep(.10,.60,e.y);
+                float body=lerp(1.63,1.18,saturate(e.w))*(.63+.8*seed+flicker)*lerp(.72,1.12,young)*_Spacing*_Rise;
                 float3 offset=axis*((uv.x-.5)*width);
                 // Fan back on the ground when looking down from the village overview.
                 offset+=normalize(cross(toEye,axis)+1e-5)*t*body*.22;
                 offset.y+=(t-.14)*body;
-                offset.xz+=(frac(seed*float2(7.15,3.3))-.5)*_Spacing*.79;
+                offset.xz+=(dice.yz-.5)*_Spacing*1.15;
                 offset+=_Wind.xyz*t*t*body*.6;
                 offset+=axis*sin(_Clock*2.3+seed*24)*.105*t*body;
                 o.pos=UnityWorldToClipPos(vertex.xyz+offset);
@@ -66,7 +72,7 @@ Shader "Hidden/GenesisDynamicFire/FireFront"
                 float h=i.uv.y, x=i.uv.x*2-1, seed=i.fade.z, air=i.fade.y;
                 float3 p=i.noise;
                 p.y-=_Clock*.38;
-                float4 billow=tex3D(_Weave,p*.58);
+                float4 billow=tex3D(_Weave,p*.40);
                 // Strands run up each tongue at the scale of the tongue, whatever the cell size.
                 float3 q=float3(x*.17+seed*5.3,h*.30-_Clock*(.62+.3*seed),seed*3.7+_Clock*.07);
                 float4 coarse=tex3D(_Weave,q);
@@ -80,7 +86,8 @@ Shader "Hidden/GenesisDynamicFire/FireFront"
                 float foot=smoothstep(.13,.34,h)*(1-smoothstep(.72,1,abs(x)));
                 // Tongues take turns. Some stand tall while their neighbours only lick the ground.
                 float turn=.5+.5*sin(_Clock*(1.1+1.7*seed)+seed*61);
-                float heat=(core*.80+torn+.10+(turn-.55)*.44+(billow.r-.45)*.5-h*.52)*i.energy.x;
+                float old=smoothstep(.10,.60,i.energy.y);
+                float heat=(core*.80+torn+.06+(turn-.55)*.44+(billow.r-.50)*(.9+.9*old)-.20*old-h*.52)*i.energy.x;
                 float fire=foot*smoothstep(.12,.52,heat)*(1-smoothstep(.72,1,h));
                 float3 orange=lerp(float3(.82,.068,.01),float3(3.24,.68,.043),smoothstep(.16,.66,heat));
                 orange=lerp(orange,float3(5.52,2.71,.65),smoothstep(.66,1.22,heat+.35*(fine.b-.5)));
@@ -92,7 +99,7 @@ Shader "Hidden/GenesisDynamicFire/FireFront"
                     float steam=saturate((wisp-.26-abs(sway)*.22)*vapor*4.5*_Look.y);
                     return float4(lerp(unity_FogColor.rgb,float3(.65,.75,.81),air)*steam,steam)*i.fade.x;
                 }
-                float3 c=orange*(fire*_Look.x+foot*saturate(core)*.06*i.energy.x*_Look.z)*_Tint.rgb;
+                float3 c=orange*(fire*_Look.x+foot*saturate(core)*.04*billow.r*i.energy.x*_Look.z)*_Tint.rgb;
                 c+=lerp(float3(.058,.047,.042),float3(.21,.175,.152),saturate(h+(billow.g-billow.r)*2.2))*smoke;
                 float cover=saturate(smoke+fire*_Look.x);
                 return float4(c*air+unity_FogColor.rgb*cover*(1-air),cover)*i.fade.x;

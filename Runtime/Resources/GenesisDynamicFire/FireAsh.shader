@@ -33,6 +33,10 @@ Shader "Hidden/GenesisDynamicFire/FireAsh"
                 float4 vein=tex3D(_Pattern,i.world*.13);
                 float4 fleck=tex3D(_Pattern,i.world*.88+vein.zxy*.14);
                 float4 grit=tex3D(_Pattern,i.world*3.11+fleck.xyz*.18);
+                // From far away the repeats of the fine noise are a few pixels wide and show as a grid. Fade them out.
+                float2 far=saturate((length(fwidth(i.world))*float2(.88,3.11)-.04)*7);
+                fleck=lerp(fleck,.5,far.x);
+                grit=lerp(grit,.5,far.y);
                 float2 torn=(vein.rg-.5)*1.15+(fleck.gb-.5)*.38;
                 float4 bed=tex2D(_BurnMap,i.uv+torn*_BurnMap_TexelSize.xy);
                 clip(bed.r+bed.g+bed.b-.01);

@@ -101,7 +101,8 @@ Shader "Hidden/GenesisDynamicFire/FireChar"
                 float remnant = _Coals*_FuelType.x*(.085+.915*_CutFace)*(.85+.15*sin(phase*1.7));
                 float hollow = smoothstep(.31,.68,split.g*.68+knots.a*.32);
                 float hot = 1-smoothstep(.009,.058,abs(ash.g*.60+knots.r*.25+pores*.15-.55));
-                fire = fire*(1-coals) + remnant*(.045*grain+hollow*(hot*1.32+ember*2.04))*_Look.w;
+                float seam = smoothstep(.56,.94,crack);
+                fire = fire*(1-coals) + remnant*(.035*grain+hollow*(deep*1.9+seam*seam*.75+hot*.30+ember*(.25+.5*pores)))*_Look.w;
                 // Dull red in the depth of a crack, orange where the air reaches it.
                 float3 light = _FireTint.rgb*lerp(float3(1.5,.115,.010),float3(3.0,.72,.10),saturate(fire*fire*.9))*fire;
                 float alpha = saturate(max(cover,saturate(fire)));

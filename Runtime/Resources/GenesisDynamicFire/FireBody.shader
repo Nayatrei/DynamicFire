@@ -64,13 +64,13 @@ Shader "Hidden/GenesisDynamicFire/FireBody"
             float3 radiance(float glow, float heat)
             {
                 float3 red = float3(.80,.075,.006);
-                float3 orange = float3(2.15,.46,.040);
-                float3 gold = float3(3.6,1.52,.26);
-                float3 white = float3(5.4,3.5,1.45);
+                float3 orange = float3(2.1,.43,.036);
+                float3 gold = float3(3.3,1.18,.17);
+                float3 white = float3(5.0,2.9,1.05);
                 float k = glow*lerp(.48,1.16,heat);
                 float3 c = lerp(red,orange,smoothstep(.04,.40,k));
-                c = lerp(c,gold,smoothstep(.36,1.15,k));
-                return lerp(c,white,smoothstep(1.15,2.9,k));
+                c = lerp(c,gold,smoothstep(.34,.98,k));
+                return lerp(c,white,smoothstep(.96,1.75,k));
             }
 
             float4 frag(Screen input, out float depth : SV_Depth) : SV_Target
@@ -172,12 +172,13 @@ Shader "Hidden/GenesisDynamicFire/FireBody"
                         float billow = big.x*.64+small.x*.36;
                         float lifted = big.y*.64+small.y*.36;
                         float rim = min(min(uv.x,1-uv.x),min(uv.z,1-uv.z));
-                        float edge = smoothstep(.01,.13,rim+.06*(big.w-.5))*(1-smoothstep(.62,.98,uv.y+.2*(big.w-.5)));
+                        float edge = smoothstep(.01,.20,rim+.12*(big.w-.5))*(1-smoothstep(.48,.97,uv.y+.30*(big.w-.5)));
                         // Hollow out the thin parts first. What is left are puffs with a soft skin.
-                        float mass = soot*1.05+ash*1.15;
-                        float hole = (1-billow)*lerp(.74,.46,saturate(mass*1.2));
+                        // Close to the flame the carbon still burns. It turns dark on its way up.
+                        float mass = soot*1.05*(1-.55*saturate(gas.x*1.5))+ash*1.15;
+                        float hole = (1-billow)*lerp(.82,.56,saturate(mass*1.2));
                         float smoke = max(0,mass-hole)*lerp(1.1,2.9,billow);
-                        extinction = edge*_Look.y*smoke*(1-.86*saturate(body*1.5))*3.4;
+                        extinction = edge*_Look.y*smoke*(1-.86*saturate(body*1.5))*lerp(2.7,1.7,_Structure);
                         if (extinction>.01)
                         {
                             float4 shade = tex3Dlod(_Shade,float4(uv,0));
@@ -194,7 +195,8 @@ Shader "Hidden/GenesisDynamicFire/FireBody"
                         }
                     }
 
-                    float density = extinction+flame*.34;
+                    // A tongue in front covers the ones behind it, so depth does not add up to a white sheet.
+                    float density = extinction+flame*.72;
                     float opacity = 1-exp(-density*dt);
                     float weight = trans*(density>.01 ? opacity/density : dt);
                     // Thin the foreground smoke layer in premultiplied colour and
