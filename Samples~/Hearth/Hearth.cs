@@ -5,7 +5,7 @@ using UnityEngine.Rendering;
 namespace Genesis.Flame.Samples
 {
     /// <summary>Add this component to an empty object on the ground and press Play.</summary>
-    [AddComponentMenu("Genesis/Samples/Timber Hearth"), DisallowMultipleComponent]
+    [AddComponentMenu("Celestial Cycle/Samples/Timber Hearth"), DisallowMultipleComponent]
     public sealed class Hearth : MonoBehaviour
     {
         public DynamicFire.Detail quality = DynamicFire.Detail.Balanced;

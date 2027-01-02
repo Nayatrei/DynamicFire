@@ -6,7 +6,7 @@ namespace Genesis.Flame
 {
     /// <summary>Author a fire on the object's actual surfaces. Burn is a reversible look control.
     /// A physical ignition is a separate request to the existing contact receiver.</summary>
-    [ExecuteAlways, DefaultExecutionOrder(1200), DisallowMultipleComponent, AddComponentMenu("Genesis/Dynamic Fire")]
+    [ExecuteAlways, DefaultExecutionOrder(1200), DisallowMultipleComponent, AddComponentMenu("Celestial Cycle/Dynamic Fire")]
     public sealed class DynamicFire : FireTarget
     {
         public enum Surface { Auto, Wood, Fabric, Leaves, Oil, Stone, Metal }

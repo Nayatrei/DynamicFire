@@ -1,6 +1,6 @@
 {
   "name": "com.genesisframeworks.dynamicfire",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "displayName": "Dynamic Fire",
   "unity": "6000.3",
   "description": "Mesh-driven fire, charring, drifting smoke, sparks and procedural sound. Includes finite fuel spread and windborne embers.",

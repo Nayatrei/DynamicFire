@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- The components are under **Add Component → Celestial Cycle** now: **Dynamic Fire**, **Fire Igniter** and **Samples → Timber Hearth**. They were under **Genesis**. Scenes, prefabs and scripts that use them need no change.
+
 ## 1.2.0
 
 - The Timber hearth sample has real firewood: six different oak logs, whole, halved and split into wedges, with bark, torn grain, knots, year rings and drying cracks. They rest on each other.

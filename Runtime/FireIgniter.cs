@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace Genesis.Flame
 {
-    [DisallowMultipleComponent, AddComponentMenu("Genesis/Fire Igniter")]
+    [DisallowMultipleComponent, AddComponentMenu("Celestial Cycle/Fire Igniter")]
     public sealed class FireIgniter : MonoBehaviour
     {
         [Tooltip("Collider on the held prop or interaction point. Destructible objects use its collision layer.")]
