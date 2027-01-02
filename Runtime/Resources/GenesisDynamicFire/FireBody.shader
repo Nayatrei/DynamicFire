@@ -3,7 +3,9 @@ Shader "Hidden/GenesisDynamicFire/FireBody"
     Properties
     {
         [HideInInspector] _State ("Heat and soot", 3D) = "" {}
+        [HideInInspector] _Shade ("Light in the smoke", 3D) = "" {}
         [HideInInspector] _Pattern ("Turbulence", 3D) = "" {}
+        [HideInInspector] _Weave ("Strands and billows", 3D) = "" {}
     }
     SubShader
     {
@@ -17,36 +19,63 @@ Shader "Hidden/GenesisDynamicFire/FireBody"
             #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
-            #include "UnityCG.cginc"
+            #pragma multi_compile_instancing
+            #pragma multi_compile_fog
+            #include "FireAir.cginc"
 
             CBUFFER_START(UnityPerMaterial)
-                float4 _Lower, _Extent, _Burn, _Look, _FireTint;
+                float4 _Lower, _Extent, _Anchor, _Grid, _Burn, _Look, _FireTint;
                 float _FlowTime, _Turbulence, _Layers, _NearSmokeFade, _Structure;
             CBUFFER_END
-            sampler3D _State, _Pattern;
+            sampler3D _State, _Shade, _Pattern, _Weave;
             UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);
             float4 _CameraDepthTexture_TexelSize;
+            // First and last cell that holds any gas, found while the grid was blended.
+            StructuredBuffer<uint> _Span;
 
-            struct Screen { float4 position : SV_POSITION; float3 world : TEXCOORD0; float4 screen : TEXCOORD1; };
-            Screen vert(float4 vertex : POSITION)
+            struct Box { float4 vertex : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct Screen
+            {
+                float4 position : SV_POSITION;
+                float3 world : TEXCOORD0;
+                float4 screen : TEXCOORD1;
+                nointerpolation float3 low : TEXCOORD2;
+                nointerpolation float3 high : TEXCOORD3;
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+            Screen vert(Box v)
             {
                 Screen o;
-                o.world = mul(unity_ObjectToWorld,vertex).xyz;
-                o.position = UnityObjectToClipPos(vertex);
+                UNITY_SETUP_INSTANCE_ID(v);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                // Shrink the box to the gas inside it. A young fire fills a small part of its grid.
+                float3 first = float3(_Span[0],_Span[1],_Span[2]), last = float3(_Span[3],_Span[4],_Span[5]);
+                o.low = saturate((first-2)/_Grid.xyz);
+                o.high = saturate((last+4)/_Grid.xyz);
+                float3 uv = lerp(o.low,o.high,saturate(v.vertex.xyz+.5));
+                o.world = _Lower.xyz+uv*_Extent.xyz;
+                o.position = UnityWorldToClipPos(o.world);
+                if (any(last<first)) o.position = float4(-2,-2,0,1);
                 o.screen = ComputeScreenPos(o.position);
                 return o;
             }
 
-            float3 radiance(float heat)
+            // Colour of soot by how much of it glows along the ray: thin edges red, the core pale.
+            float3 radiance(float glow, float heat)
             {
-                float3 red = float3(.71,.082,.014);
-                float3 gold = float3(2.31,.551,.094);
-                float3 white = float3(5.2,2.93,1.19);
-                return lerp(lerp(red,gold,smoothstep(.42,.78,heat)),white,smoothstep(.756,1.19,heat));
+                float3 red = float3(.80,.075,.006);
+                float3 orange = float3(2.15,.46,.040);
+                float3 gold = float3(3.6,1.52,.26);
+                float3 white = float3(5.4,3.5,1.45);
+                float k = glow*lerp(.48,1.16,heat);
+                float3 c = lerp(red,orange,smoothstep(.04,.40,k));
+                c = lerp(c,gold,smoothstep(.36,1.15,k));
+                return lerp(c,white,smoothstep(1.15,2.9,k));
             }
 
             float4 frag(Screen input, out float depth : SV_Depth) : SV_Target
             {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
                 float3 dir = normalize(input.world-_WorldSpaceCameraPos);
                 float3 eye = _WorldSpaceCameraPos;
                 if (unity_OrthoParams.w>.5)
@@ -54,16 +83,18 @@ Shader "Hidden/GenesisDynamicFire/FireBody"
                     dir = -UNITY_MATRIX_V[2].xyz;
                     eye = input.world-dir*dot(dir,input.world-eye);
                 }
+                float size = _Burn.w;
                 float3 inv = rcp(lerp(dir,float3(1e-6,1e-6,1e-6),1-step(1e-6,abs(dir))));
-                float3 a = (_Lower.xyz-eye)*inv;
-                float3 b = (_Lower.xyz+_Extent.xyz-eye)*inv;
+                float3 a = (_Lower.xyz+input.low*_Extent.xyz-eye)*inv;
+                float3 b = (_Lower.xyz+input.high*_Extent.xyz-eye)*inv;
                 float3 nearT = min(a,b), farT = max(a,b);
                 float t0 = max(_ProjectionParams.y,max(nearT.x,max(nearT.y,nearT.z)));
                 float t1 = min(farT.x,min(farT.y,farT.z));
+                float scene = 1e6;
                 if (_CameraDepthTexture_TexelSize.z>8)
                 {
                     float raw = SAMPLE_DEPTH_TEXTURE_PROJ(_CameraDepthTexture,UNITY_PROJ_COORD(input.screen));
-                    float scene = LinearEyeDepth(raw) / max(.001,-dot(UNITY_MATRIX_V[2].xyz,dir));
+                    scene = LinearEyeDepth(raw) / max(.001,-dot(UNITY_MATRIX_V[2].xyz,dir));
                     if (unity_OrthoParams.w>.5)
                     {
                         #if UNITY_REVERSED_Z
@@ -71,133 +102,128 @@ Shader "Hidden/GenesisDynamicFire/FireBody"
                         #endif
                         scene = lerp(_ProjectionParams.y,_ProjectionParams.z,raw);
                     }
-                    t1 = min(t1,scene+.005*_Burn.w);
+                    t1 = min(t1,scene);
                 }
                 clip(t1-t0);
-                float stepLength = max((t1-t0)/_Layers,.36*_Burn.w/_Layers);
-                float dt = stepLength/_Burn.w;
-                float rand = frac(52.982*frac(dot(floor(input.position.xy),float2(.06711056,.00583715))));
-                // Retain the fine breakup at hand distance. On buildings far from the
-                // camera these octaves alias into a veil of unconnected bright points.
-                float farRoof = _Structure * smoothstep(1.4,6,t0/_Burn.w);
-                float walk = t0+stepLength*(.5+.2*(rand-.5)*(1-.88*farRoof));
+
+                // Spend the steps where there is gas: long strides through clear air, short ones in flame.
+                float fine = max((t1-t0)/_Layers,.009*size);
+                // A grid-free offset hides the slices. Fine detail below is never thinner than a step,
+                // so the offset itself does not show as a pattern.
+                float grain = frac(52.9829189*frac(dot(floor(input.position.xy),float2(.06711056,.00583715))));
+                float walk = t0+fine*(.25+.5*grain);
                 float first = t1;
+                float trans = 1, glow = 0, heatSum = 0, haze = 0, clearSmoke = 0;
                 float3 lit = 0;
-                float trans = 1;
-                float clearSmoke = 0;
-                // A block of roofs ignites in the same beat. Offset the fine folds on
-                // each volume while keeping the lighter ground and door paths unchanged.
                 float time = _FlowTime+_Structure*frac(dot(_Lower.xz,float2(.14317,.7351)))*4.63;
-                float3 offset = float3(.051,-1.0,.018)*time;
-                float sn, cs;
-                sincos(.44*time*_Turbulence,sn,cs);
-                float2x2 spin = float2x2(cs,sn,-sn,cs);
-                float3 scale = _Extent.xyz/max(_Burn.w,.304*_Extent.y);
+                // Squeeze the detail along the ray to what a step can resolve. Across the ray it stays sharp.
+                float narrow = saturate(.055*size/fine);
+                float3 shrink = dir*(1-.28*narrow);
+                float mid = dot(_Anchor.xyz-eye,dir);
+                int budget = (int)(_Layers*1.25);
                 [loop]
-                for (int j=0; j<(int)_Layers && walk<t1; ++j, walk+=stepLength)
+                for (int j=0; j<budget && walk<t1; ++j)
                 {
-                    float3 uv = (eye+walk*dir-_Lower.xyz)/_Extent.xyz;
+                    float3 world = eye+walk*dir;
+                    float3 uv = (world-_Lower.xyz)/_Extent.xyz;
                     float4 v = tex3Dlod(_State,float4(uv,0));
-                    if (v.x+v.y+v.z < .015) continue;
-                    float3 p = (uv-.5)*_Extent.xyz/_Burn.w;
-                    float3 flow = p + offset*float3(1,.69,1);
-                    flow *= lerp(1.0, float3(.67,.47,.67),_Structure);
-                    float4 warp = tex3Dlod(_Pattern,float4(flow*.98,0))-.5;
-                    float3 displace = warp.xyz * ((.29-.16*_Structure)*_Turbulence);
-                    float3 billow = flow+displace;
-                    billow.xz += float2(.29,-.34)*flow.y + warp.zy*.12;
-                    float4 curls = tex3Dlod(_Pattern,float4(billow*2.13 + offset*.15,0))-.5;
-                    float4 fibers = 0;
-                    float grain = 0;
-                    if (v.x>.035)
+                    // Thinner smoke than this disappears in the hollows of its noise.
+                    if (v.x<.03 && v.y+v.z<.07) { walk += fine*1.9; continue; }
+                    float stride = fine*(v.x>.06 ? .85 : 1.6);
+                    float dt = min(stride,t1-walk+.3*stride)/size;
+                    float3 p = (world-_Anchor.xyz)/size;
+                    float3 thin = p-shrink*((walk-mid)/size);
+
+                    // The air folds the flame more the further it has come from the wood.
+                    float3 drift = lerp(p,thin,.75)*float3(.82,.55,.82)-float3(-.03,.60,.02)*time;
+                    float4 warp = tex3Dlod(_Pattern,float4(drift,0))-.5;
+                    float loose = saturate(1.1-v.x);
+                    float3 bend = (warp.xyz*float3(1,.5,1))*(.06+.20*loose)*_Turbulence;
+                    float4 gas = tex3Dlod(_State,float4(saturate(uv+bend*size/_Extent.xyz),0));
+
+                    float body = 0, heat = gas.x;
+                    if (max(v.x,gas.x)>.05)
                     {
-                        float3 streak = billow*float3(6.7,3.14,8.44)+curls.gbr*.72;
-                        fibers = tex3Dlod(_Pattern,float4(streak+offset*.24,0))-.5;
-                        float4 flecks = tex3Dlod(_Pattern,float4(streak*2.71+fibers.zxy*.6+offset*.08,0))-.5;
-                        grain = lerp(.72*curls.r+.89*fibers.g+.63*flecks.a+.38*warp.b,
-                                     .71*curls.r+.24*fibers.g+.07*flecks.a+.55*warp.b,
-                                     .55*_Structure+.45*farRoof);
+                        // Long strands that scroll with the updraft. Two scales, the smaller carried by the larger.
+                        float3 q = thin+warp.yzx*(.10+.10*loose)*_Turbulence;
+                        float3 strand = q*float3(1.55,.50,1.55)-float3(0,.98,0)*time;
+                        float4 wide = tex3Dlod(_Weave,float4(strand,0));
+                        float3 tip = q*float3(3.9,1.32,3.9)+(wide.wxz-.5)*.34-float3(.05,2.15,-.04)*time;
+                        float4 slim = tex3Dlod(_Weave,float4(tip,0));
+                        float weft = wide.z*.60+slim.z*.40;
+                        // Cool gas survives only in the strands, so the top splits into tongues and the tongues taper.
+                        float bite = lerp(.20,1.02,smoothstep(1.0,.18,heat));
+                        float h = heat*1.12-(1-weft)*bite+.10*(wide.w-.5);
+                        body = smoothstep(.03,.34,h)*(.22+1.75*weft*weft*weft);
+                        heat = saturate(heat+.25*(weft-.5));
                     }
-                    float3 bend = (warp.yzx*.127+curls.xyz*.047)*_Burn.w*_Turbulence/_Extent.xyz;
-                    float4 parcel = tex3Dlod(_State,float4(saturate(uv+bend),0));
-                    float fire = lerp(v.x,parcel.x,.82);
-                    float soot = lerp(v.y,parcel.y,.74);
-                    float shadow = smoothstep(.19,.84,soot)*smoothstep(-.10,.21,curls.b+warp.g*.64);
-                    float h = max(0,fire*1.045 + grain*saturate(fire*3.15) - shadow*.145*_Look.y);
-                    float hot = smoothstep(.44,.62,h)*_Look.x*(1-.42*_Structure);
-                    float amber = max(0,fire-.075) * _Look.w;
+                    float flame = body*_Look.x*5.6;
+                    float amber = max(0,lerp(v.x,gas.x,.6)-.07)*_Look.w;
+
                     float extinction = 0;
                     float3 scatter = 0;
-                    if (_Look.y>.001 && soot+v.z>.012)
+                    if (_Look.y>.001 && max(v.y+v.z,gas.y+gas.z)>.07)
                     {
-                        // Counter-rotate the dense updraft and the slower, expanding shell.
-                        // Sample in a stable frame while the fuel falls away at fracture.
-                        float3 air = (uv-.5)*scale;
-                        float2 heading = mul(spin,air.xz);
-                        float3 core = float3(heading.x, air.y-1.01*time, heading.y);
-                        float4 puff = tex3Dlod(_Pattern,float4(core*.72+warp.zyx*.105,0))-.5;
-                        float2 spiral = mul(air.xz,spin);
-                        float3 drift = float3(spiral.x,air.y-.43*time,spiral.y);
-                        float4 curl = tex3Dlod(_Pattern,float4(drift*.89+puff.yzx*.12,0))-.5;
-                        float3 knot = drift + (.19*curl.zxy+.08*puff.xyz)*_Turbulence;
-                        float4 fray = tex3Dlod(_Pattern,float4(knot*2.38 + offset*.09,0))-.5;
+                        float soot = lerp(v.y,gas.y,.7), ash = lerp(v.z,gas.z,.5);
+                        // Billows roll outward: the noise climbs slower than the gas and turns over on itself.
+                        float3 roll = p+warp.zxy*.30*_Turbulence;
+                        float4 big = tex3Dlod(_Weave,float4(roll*float3(.78,.68,.78)-float3(.02,.33,-.015)*time,0));
+                        float4 small = tex3Dlod(_Weave,float4(roll*float3(2.3,2.0,2.3)+(big.wxy-.5)*.34-float3(.05,.84,.03)*time,0));
+                        float billow = big.x*.64+small.x*.36;
+                        float lifted = big.y*.64+small.y*.36;
                         float rim = min(min(uv.x,1-uv.x),min(uv.z,1-uv.z));
-                        float margin = smoothstep(.008,.158,rim+(.08*puff.b+.09*curl.r)*uv.y);
-                        float crown = uv.y+.24*puff.a+.11*curl.g+.06*fray.b;
-                        float edge = margin*(1-smoothstep(.59,.975,crown));
-                        // A rolling front has ridges lit by the sky, with much thinner
-                        // air behind them. Erode the outer folds before integrating.
-                        float crest = puff.g+.43*warp.r+.29*fray.w;
-                        float carbon = max(0,soot-.045+saturate(soot*3.7)*(.45*crest+.15*curls.r));
-                        carbon *= .085+1.17*smoothstep(-.135,.136,crest+.11*soot);
-                        float ash = lerp(v.z,parcel.z,.32);
-                        float fold = curl.b+.45*fray.r+.31*fray.g+.13*puff.w;
-                        float wall = ash + saturate(ash*6.9)*(.61*fold+.12*curl.a);
-                        float bill = smoothstep(.115,.244,wall);
-                        float shell = (bill*min(.56,ash*1.25+.073)+ash*.076)*
-                            smoothstep(.022,.083,ash)*(1-.80*saturate(carbon*1.3));
-                        float smoke = carbon + shell;
-                        extinction = edge * _Look.y * smoke * (1-.90*saturate(hot)) * 5.46;
-                        if (extinction>.012)
+                        float edge = smoothstep(.01,.13,rim+.06*(big.w-.5))*(1-smoothstep(.62,.98,uv.y+.2*(big.w-.5)));
+                        // Hollow out the thin parts first. What is left are puffs with a soft skin.
+                        float mass = soot*1.05+ash*1.15;
+                        float hole = (1-billow)*lerp(.74,.46,saturate(mass*1.2));
+                        float smoke = max(0,mass-hole)*lerp(1.1,2.9,billow);
+                        extinction = edge*_Look.y*smoke*(1-.86*saturate(body*1.5))*3.4;
+                        if (extinction>.01)
                         {
-                            float3 probe = _Burn.w/_Extent.xyz;
-                            float4 sky = tex3Dlod(_State,float4(uv+float3(-.10,.138,.058)*probe,0));
-                            float4 fuel = tex3Dlod(_State,float4(uv-float3(.038,.22,.01)*probe,0));
-                            float top = exp2(-3.7*sky.y-1.64*sky.z);
-                            float cool = saturate(shell/max(smoke,.001));
-                            float relief = saturate(.44+.85*fray.b+curl.r*.69+soot-sky.y+2.6*(ash-sky.z)+.42*bill*(1-bill));
-                            float3 charcoal = float3(.006,.004,.003) + float3(.056,.059,.064)*top*relief;
-                            float3 silver = float3(.232,.244,.26)*(.079+.921*top)*(.27+1.85*relief);
+                            float4 shade = tex3Dlod(_Shade,float4(uv,0));
+                            float relief = saturate(.44+(billow-lifted)*3.4+.55*(billow-.42));
+                            // Light bounces on inside a cloud, so its depth never goes fully black.
+                            float sky = sqrt(shade.x);
+                            float cool = saturate(ash/max(ash+soot*.8,.001));
+                            float3 charcoal = float3(.007,.006,.005)+float3(.135,.140,.152)*sky*relief;
+                            float3 silver = float3(.285,.298,.318)*(.08+.92*sky)*(.10+1.45*relief);
                             scatter = lerp(charcoal,silver,cool);
-                            // Reflected fire on the underside separates a warm lower pocket
-                            // from sky-lit folds without making cold smoke emit light.
-                            float underneath = (.29*fire+1.01*fuel.x+.073*sky.x)*_Look.w;
-                            float amberLight = underneath*(.44+relief)*exp2(-1.08*soot-.74*ash);
-                            scatter += _FireTint.rgb * float3(1.18,.238,.043)*amberLight;
+                            // Fire lights the folds that face it, red where the smoke is deep.
+                            float under = shade.y*(.35+1.1*(1-relief))*_Look.w;
+                            scatter += _FireTint.rgb*lerp(float3(.95,.115,.012),float3(1.9,.52,.11),saturate(shade.y*1.3))*under;
                         }
                     }
-                    float density = extinction + hot*15.6;
-                    float opacity = 1-exp2(-density*dt*1.4427);
-                    float weight = trans * (density>.01 ? opacity/density : dt);
+
+                    float density = extinction+flame*.34;
+                    float opacity = 1-exp(-density*dt);
+                    float weight = trans*(density>.01 ? opacity/density : dt);
                     // Thin the foreground smoke layer in premultiplied colour and
                     // coverage together. Its own flame and spark emission stays intact.
-                    float fade = _NearSmokeFade * (1-smoothstep(2*_Burn.w,4*_Burn.w,walk));
-                    clearSmoke += weight * extinction * fade;
-                    float3 light = scatter*(extinction*(1-fade)) + _FireTint.rgb*(radiance(h)*hot*15.6 +
-                        float3(1.45,.284,.042)*amber*(.61+smoothstep(.51,1,v.x)));
-                    if (density+amber>.14) first = min(first,max(t0,walk-.37*stepLength));
-                    lit += weight * light;
+                    float fade = _NearSmokeFade*(1-smoothstep(2*size,4*size,walk));
+                    clearSmoke += weight*extinction*fade;
+                    lit += weight*(scatter*(extinction*(1-fade)) + _FireTint.rgb*float3(1.15,.20,.026)*amber*.55);
+                    glow += weight*flame;
+                    heatSum += weight*flame*heat;
+                    if (density+amber>.12) first = min(first,walk-.37*stride);
                     trans *= 1-opacity;
-                    if (trans < .014) break;
+                    if (trans<.014) break;
+                    walk += stride;
                 }
-                clip(1-trans+lit.r-.007);
-                // Hardware tests the front of the actual smoke, not the far face of its proxy.
-                float4 front = UnityWorldToClipPos(eye + dir*first);
+                float mean = heatSum/max(glow,1e-4);
+                float3 fire = _FireTint.rgb*radiance(glow,saturate(mean))*(1-exp(-glow*3.1));
+                lit += fire;
+                clip(1-trans+lit.r-.006);
+                // Hardware tests the front of the actual smoke, not the far face of its proxy. Gas that
+                // only glows has no front of its own: keep it before the surface the ray ended on.
+                first = max(_ProjectionParams.y,min(first,scene-.002*size-.0015*scene));
+                float4 front = UnityWorldToClipPos(eye+dir*first);
                 depth = front.z/front.w;
                 #if !defined(UNITY_REVERSED_Z)
                     depth = depth*.5+.5;
                 #endif
-                return float4(lit,saturate(1-trans-clearSmoke));
+                // Fog lies between the eye and the smoke. What the smoke covers turns into fog colour.
+                float cover = saturate(1-trans-clearSmoke), air = airAt(eye+dir*first);
+                return float4(lit*air+unity_FogColor.rgb*cover*(1-air),cover);
             }
             ENDHLSL
         }

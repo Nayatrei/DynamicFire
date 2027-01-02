@@ -12,42 +12,39 @@ Shader "Hidden/GenesisDynamicFire/FireSparks"
             #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
-            #include "UnityCG.cginc"
+            #pragma multi_compile_instancing
+            #pragma multi_compile_fog
+            #include "FireAir.cginc"
 
             CBUFFER_START(UnityPerMaterial)
-                float4 _Lower, _Extent, _Burn, _Look, _Drift, _FireTint, _Impact;
-                float _FlowTime;
+                float4 _Burn, _Look, _Drift, _FireTint, _Impact;
             CBUFFER_END
-            StructuredBuffer<uint> _Origins;
+            StructuredBuffer<float4> _Embers;
 
-            struct Screen { float4 position : SV_POSITION; float2 uv : TEXCOORD0; float3 light : TEXCOORD1; };
+            struct Fleck { float3 vertex : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct Screen { float4 position : SV_POSITION; float2 uv : TEXCOORD0; float3 light : TEXCOORD1; UNITY_VERTEX_OUTPUT_STEREO };
             float random(float p) { return frac(sin(p*23.239+3.757)*7891.432); }
-            float3 fly(float age, float seed, float speed, float heading)
-            {
-                float angle = age*(3.5+random(seed)*8.1) + heading;
-                float2 cross = float2(cos(angle),sin(angle)) * .036 * _Drift.w;
-                float2 lateral = float2(cos(heading),sin(heading)) * (.46*random(seed+11));
-                float lift = max(.01,speed-.58*age);
-                return _Burn.w * age * float3(lateral.x+cross.x,lift,lateral.y+cross.y) +
-                    _Drift.xyz*age*.57;
-            }
 
             Screen strip(float2 v, float3 head, float3 tail, float width, float3 light)
             {
                 Screen o;
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 float3 pose = lerp(head,tail,v.y);
                 float3 axis = cross(head-tail, _WorldSpaceCameraPos-pose);
                 float pixel = max(.01,UnityWorldToClipPos(pose).w)/max(1,_ScreenParams.y*abs(UNITY_MATRIX_P[1].y));
-                pose += v.x*max(1.82*pixel,width)*axis*rsqrt(max(.00000001,dot(axis,axis)));
+                // A distant spark keeps a pixel of width and loses brightness instead.
+                float wide = max(1.35*pixel,width);
+                pose += v.x*wide*axis*rsqrt(max(.00000001,dot(axis,axis)));
                 o.position = UnityWorldToClipPos(pose);
                 o.uv = v;
-                o.light = light*_FireTint.rgb;
+                o.light = light*_FireTint.rgb*min(1,.25+.75*width/wide)*airAt(pose);
                 return o;
             }
 
-            Screen vert(float3 v : POSITION)
+            Screen vert(Fleck mark)
             {
-                Screen o;
+                UNITY_SETUP_INSTANCE_ID(mark);
+                float3 v = mark.vertex;
                 float id = v.z;
                 // Reuse a few strips for short ballistic streaks only at a live contact.
                 if (_Impact.w > 0 && id < 26*saturate(_Look.z))
@@ -64,34 +61,31 @@ Shader "Hidden/GenesisDynamicFire/FireSparks"
                     float3 color = lerp(float3(8.8,1.44,.19),float3(14.2,7.2,1.4),random(key+11));
                     return strip(v.xy,a,b,.0041+random(key+3)*.0048,color*spark);
                 }
-                uint origin = _Origins[(uint)id];
-                float cycle = _FlowTime*lerp(.68,1.63,random(id+16))+random(id+7);
-                float seed = id+floor(cycle)*193;
-                float age = frac(cycle);
-                float threshold = _Look.z * _Burn.x * .47;
-                if (origin==0 || random(seed+31)>threshold)
+                float4 body = _Embers[(uint)id*2], way = _Embers[(uint)id*2+1];
+                if (body.w<=0)
                 {
+                    Screen o;
+                    UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                     o.position = float4(-2,-2,0,1);
-                    o.uv=0; o.light=0; return o;
+                    o.uv = 0; o.light = 0;
+                    return o;
                 }
-                float3 grid = float3((origin>>16)&255u,(origin>>8)&255u,origin&255u) / 255;
-                float3 anchor = _Lower.xyz + grid * _Extent.xyz;
-                float speed = lerp(.86,2.83,random(seed+9));
-                float heading = random(seed+12)*6.283;
-                float trail = .0103 + pow(random(seed+13),3)*.029;
-                float3 head = anchor+fly(age,seed,speed,heading);
-                float3 tail = anchor+fly(max(0,age-trail),seed,speed,heading);
-                float width = _Burn.w*(.00141+.0027*pow(random(seed+8),4));
-                float flash = .7+.3*sin(age*23+heading);
-                float strength = smoothstep(0,.09,age)*(1-smoothstep(.49,1,age))*flash*_Burn.x;
-                float3 color = lerp(float3(7.2,.91,.054),float3(10.2,4.91,1.22),random(seed+73));
-                return strip(v.xy,head,tail,width,color*strength);
+                // The trail is what an eye or a shutter keeps of the path.
+                float3 tail = body.xyz-way.xyz*lerp(.016,.046,random(way.w*91+3));
+                float heavy = way.w*way.w;
+                float width = sqrt(_Burn.w)*lerp(.0017,.0062,heavy*random(way.w*57));
+                float cool = saturate(body.w*1.15);
+                float flash = .72+.28*sin(body.w*lerp(20,61,random(way.w*33))+way.w*40);
+                // White-yellow as it leaves the fire, then orange, then a red speck.
+                float3 color = lerp(float3(2.6,.19,.010),float3(9.5,2.5,.25),smoothstep(.12,.6,cool));
+                color = lerp(color,float3(13,7.1,2.2),smoothstep(.72,1,cool));
+                return strip(v.xy,body.xyz,tail,width,color*flash*smoothstep(0,.16,body.w));
             }
 
             float4 frag(Screen i) : SV_Target
             {
-                float falloff = saturate(1-abs(i.uv.x)) * (1-i.uv.y);
-                return float4(i.light*falloff,0);
+                float falloff = saturate(1-abs(i.uv.x));
+                return float4(i.light*falloff*falloff*(3-2*falloff)*(1-i.uv.y),0);
             }
             ENDHLSL
         }

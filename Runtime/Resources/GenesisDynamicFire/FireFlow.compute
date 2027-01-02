@@ -1,20 +1,34 @@
 // One small world-up grid per fire. Surface capture and the contact feed share the same transport.
 #pragma kernel Noise
+#pragma kernel Strands
 #pragma kernel Clear
 #pragma kernel Contact
 #pragma kernel Transport
+#pragma kernel Shine
+#pragma kernel Open
+#pragma kernel Present
+#pragma kernel Fly
 #pragma target 5.0
 
 RWTexture3D<unorm float4> _WritePattern;
-RWTexture3D<uint> _Source;
+// Fuel and soot of each cell. A buffer, since Metal cannot write atomically to a texture.
+RWStructuredBuffer<uint> _Source;
 Texture3D<float4> _Previous;
+Texture3D<float4> _Latest;
+SamplerState sampler_Latest;
 SamplerState sampler_Previous;
 Texture3D<float4> _Pattern;
 SamplerState sampler_Pattern;
 RWTexture3D<float4> _State;
+RWTexture3D<float4> _Shade;
 RWStructuredBuffer<uint> _Origins;
+RWStructuredBuffer<uint> _Span;
+RWStructuredBuffer<float4> _Embers;
 
 float4 _Grid, _Lower, _Extent, _Burn, _Drift, _FlowStep, _Impact, _Vent;
+// The box the previous step was made in. It moves with the object and the gas does not.
+float4 _PriorLower, _PriorExtent, _Anchor, _Tick, _Flecks, _FlecksExtent;
+float _Feed;
 int _Count;
 float4 _Contacts[48];
 float4 _SiteHeat[12];
@@ -24,6 +38,10 @@ uint scramble(uint a)
     a ^= a >> 16; a *= 0x7feb352du; a ^= a >> 15; a *= 0x846ca68bu;
     return a ^ (a >> 16);
 }
+
+uint slotOf(uint3 p) { return p.x + (uint)_Grid.x * (p.y + (uint)_Grid.y * p.z); }
+float3 past(float3 uv) { return (_Lower.xyz + uv*_Extent.xyz - _PriorLower.xyz) / _PriorExtent.xyz; }
+bool within(float3 uv) { return all(uv>0) && all(uv<1); }
 
 uint key(uint3 p) { return scramble(p.x ^ (p.y*51133u) ^ (p.z*11396187u)); }
 
@@ -56,11 +74,67 @@ void Noise(uint3 i : SV_DispatchThreadID)
     _WritePattern[i] = saturate((v-.5)*1.56+.5);
 }
 
+float3 slope(uint3 p, uint period)
+{
+    uint n = key(p & (period - 1u));
+    return float3(n & 255u, (n >> 8) & 255u, (n >> 16) & 255u) / 127.5 - 1;
+}
+
+// Gradient noise has no blocky plateaus, so thin ridges of it read as strands of gas.
+float flow(float3 p, uint period)
+{
+    p = frac(p)*period;
+    uint3 cell = (uint3)p;
+    float3 f = frac(p), s = f*f*f*(f*(f*6-15)+10);
+    float n = 0;
+    [unroll]
+    for (uint k=0;k<8;k++)
+    {
+        uint3 o = uint3(k&1u,(k>>1)&1u,k>>2);
+        float3 w = lerp(1-s,s,(float3)o);
+        n += w.x*w.y*w.z*dot(slope(cell+o,period),f-(float3)o);
+    }
+    return n;
+}
+
+float cells(float3 p, uint period)
+{
+    p = frac(p)*period;
+    uint3 cell = (uint3)p;
+    float3 f = frac(p);
+    float best = 4;
+    [loop]
+    for (uint k=0;k<27;k++)
+    {
+        int3 o = int3(k%3,(k/3)%3,k/9)-1;
+        float3 d = o + corner((uint3)((int3)cell+o+(int)period),period).xyz - f;
+        best = min(best,dot(d,d));
+    }
+    return sqrt(best);
+}
+
+float puff(float3 p)
+{
+    return saturate(1.12 - .78*cells(p,4) - .36*cells(p+.37,8) - .17*cells(p+.71,16) + .30*flow(p,4));
+}
+
+// Red is a billow of smoke and green the same billow a little higher, so their difference shades
+// its upper side. Blue holds ridged strands of flame, alpha a smooth bend for them.
+[numthreads(4,4,4)]
+void Strands(uint3 i : SV_DispatchThreadID)
+{
+    float3 p = (i+.5)/64;
+    float3 q = p + .05*float3(flow(p+.19,4),0,flow(p+.57,4));
+    float ridge = (1-abs(flow(q,4))*2.3)*.52 + (1-abs(flow(q+.31,8))*2.3)*.31 + (1-abs(flow(q+.67,16))*2.3)*.17;
+    _WritePattern[i] = saturate(float4(puff(p),puff(frac(p+float3(-.018,.062,-.014))),
+        ridge*1.5-.36,.5+flow(p+.43,4)*.78+flow(p+.11,8)*.34));
+}
+
 [numthreads(4,4,4)]
 void Clear(uint3 i : SV_DispatchThreadID)
 {
-    _Source[i] = 0;
-    uint n = i.x + (uint)_Grid.x * (i.y + (uint)_Grid.y * i.z);
+    uint n = slotOf(i);
+    _Source[n] = 0;
     if (n < 128) _Origins[n] = 0;
 }
 
@@ -86,7 +160,7 @@ void Contact(uint3 i : SV_DispatchThreadID)
             footprint *= saturate(_SiteHeat[j >> 2][j & 3] / max(_Burn.x,.0001));
         hot = max(hot,footprint);
     }
-    if (hot>.02) _Source[i] = ((uint)(hot*65534)<<16) | 128u;
+    if (hot>.02) _Source[slotOf(i)] = ((uint)(hot*65534)<<16) | 128u;
 }
 
 [numthreads(4,4,4)]
@@ -94,8 +168,12 @@ void Transport(uint3 i : SV_DispatchThreadID)
 {
     float dt = _FlowStep.x, t = _FlowStep.z;
     float3 uv = (i+.5) / _Grid.xyz;
-    float3 meters = (uv-.5)*_Extent.xyz / _Burn.w;
-    uint local = _Source[i];
+    float3 world = _Lower.xyz + uv*_Extent.xyz;
+    // Eddies belong to the air, not to the box around a moving object.
+    float3 meters = (world-_Anchor.xyz) / _Burn.w;
+    float3 centred = (uv-.5)*_Extent.xyz / _Burn.w;
+    float3 was = past(uv);
+    uint local = _Source[slotOf(i)];
     if (local != 0)
     {
         uint n = key(i);
@@ -103,7 +181,7 @@ void Transport(uint3 i : SV_DispatchThreadID)
         uint sampleKey = ((1u + ((n>>9)%255u))<<24) | (p.x<<16) | (p.y<<8) | p.z;
         InterlockedMax(_Origins[n & 127u],sampleKey);
     }
-    float4 center = _FlowStep.y > 0 ? _Previous.Load(int4(i,0)) : 0;
+    float4 center = _FlowStep.y > 0 && within(was) ? _Previous.SampleLevel(sampler_Previous,was,0) : 0;
     float3 q = meters*.79-float3(.013,.53,-.033)*t;
     float4 eddy = _Pattern.SampleLevel(sampler_Pattern,q,0)-.5;
     float4 ripple = _Pattern.SampleLevel(sampler_Pattern,q*1.83-float3(.12,.11,.03)*t + eddy.yzx*.16,0)-.5;
@@ -115,10 +193,10 @@ void Transport(uint3 i : SV_DispatchThreadID)
     if (_FlowStep.y>0 && center.x+center.y+center.z>.006)
     {
         float2 pitch = rcp(_Grid.xz);
-        float2 gx = _Previous.SampleLevel(sampler_Previous,uv-float3(pitch.x,0,0),0).xy -
-                    _Previous.SampleLevel(sampler_Previous,uv+float3(pitch.x,0,0),0).xy;
-        float2 gz = _Previous.SampleLevel(sampler_Previous,uv-float3(0,0,pitch.y),0).xy -
-                    _Previous.SampleLevel(sampler_Previous,uv+float3(0,0,pitch.y),0).xy;
+        float2 gx = _Previous.SampleLevel(sampler_Previous,was-float3(pitch.x,0,0),0).xy -
+                    _Previous.SampleLevel(sampler_Previous,was+float3(pitch.x,0,0),0).xy;
+        float2 gz = _Previous.SampleLevel(sampler_Previous,was-float3(0,0,pitch.y),0).xy -
+                    _Previous.SampleLevel(sampler_Previous,was+float3(0,0,pitch.y),0).xy;
         velocity.xz += float2(gx.x,gz.x)*.57;
         outside = float2(gx.y,gz.y);
     }
@@ -131,7 +209,7 @@ void Transport(uint3 i : SV_DispatchThreadID)
     float liftedAsh = 0;
     if (_Impact.w>0)
     {
-        float3 away = (_Lower.xyz+uv*_Extent.xyz-_Impact.xyz)/_Burn.w;
+        float3 away = (world-_Impact.xyz)/_Burn.w;
         away.y -= .071;
         float fly = saturate(1-dot(away,away)*7.3) * _Impact.w;
         velocity.xz += away.xz * fly * 5.8;
@@ -139,9 +217,9 @@ void Transport(uint3 i : SV_DispatchThreadID)
         liftedAsh = fly * (.85+eddy.g+.65*ripple.w);
     }
     float3 delta = dt * _Burn.w * velocity / _Extent.xyz;
-    float3 from = uv - delta;
+    float3 from = past(uv-delta);
     float4 v = 0;
-    if (_FlowStep.y > 0 && all(from>0) && all(from<1))
+    if (_FlowStep.y > 0 && within(from))
         v = _Previous.SampleLevel(sampler_Previous,from,0);
 
     // A thin triangle can lie between the backtraced point and this voxel.
@@ -150,23 +228,24 @@ void Transport(uint3 i : SV_DispatchThreadID)
     for (int j=1; j<=3; ++j)
     {
         int3 p = (int3)floor((uv-delta*(j/3.0))*_Grid.xyz);
-        if (all(p>=0) && all(p<(int3)_Grid.xyz)) feed = max(feed,_Source[p]);
+        if (all(p>=0) && all(p<(int3)_Grid.xyz)) feed = max(feed,_Source[slotOf((uint3)p)]);
     }
     float fuel = (feed>>16)/65534.0;
     float soot = (feed & 255u)/128.0;
+    // A quenched bed gives off smoke after it has stopped feeding the flame.
+    float steam = fuel*(1-_Feed)*saturate(_Feed*4+.25);
     // Keep pockets of spent and unlit wood among the updrafts.
     float3 bed = meters*float3(.82,.38,.82) + float3(.024,-.197,.008)*t + ripple.yzx*.09;
     float4 pores = _Pattern.SampleLevel(sampler_Pattern,bed,0)-.5;
     float energy = .478 + pores.x*1.32 + eddy.x*.66 + ripple.w*.59 + ripple.y*.24 + lobe.y*.52;
     // Expose the first licking flames even when only a few triangles have ignited.
-    float supply = fuel * (.31+.69*sqrt(_Burn.x)) * (.12+.90*smoothstep(.19,.82,energy));
+    float supply = fuel * (.31+.69*sqrt(_Burn.x)) * (.12+.90*smoothstep(.19,.82,energy)) * _Feed;
     // A fading coal continues to smoke without becoming a new hot surface.
     float detached = 0;
     if (_FlowStep.w > 0)
     {
         // Falling wood outruns the column. Rebuild the short flame root on
         // its moving contact and let gas left in the air cool much faster.
-        float3 world = _Lower.xyz + uv*_Extent.xyz;
         float root = 0, nearest = 100;
         [loop]
         for (int k=0;k<_Count;k++)
@@ -239,30 +318,30 @@ void Transport(uint3 i : SV_DispatchThreadID)
     float advected = 0, halo = 0;
     if (_FlowStep.y > 0)
     {
-        float2 radial = meters.xz*rsqrt(.033+dot(meters.xz,meters.xz));
+        float2 radial = centred.xz*rsqrt(.033+dot(centred.xz,centred.xz));
         float2 turn = float2(-radial.y,radial.x)*_Drift.w;
         float3 draft = _Drift.xyz / _Burn.w;
         float3 up = lerp(draft,velocity,.74);
         up.xz += turn*(.155+.25*eddy.z);
         up.y += .16+.14*center.y;
         up += spill*.92;
-        float3 back = uv-up*(dt*_Burn.w)/_Extent.xyz;
-        if (all(back>0) && all(back<1))
+        float3 back = past(uv-up*(dt*_Burn.w)/_Extent.xyz);
+        if (within(back))
             advected = lerp(v.y,_Previous.SampleLevel(sampler_Previous,back,0).y,.90);
         float3 drift = lerp(draft,velocity,.43);
         drift.y += .14 + ripple.g*.31 + lobe.y*.38;
         drift.xz += radial*.16 + outside*.47 - turn*(.23+.21*lobe.x);
         drift.xz += float2(lobe.z,-lobe.x)*.77*_Drift.w;
         drift += spill*1.11;
-        float3 rolled = uv-drift*(dt*_Burn.w)/_Extent.xyz;
-        if (all(rolled>0) && all(rolled<1))
+        float3 rolled = past(uv-drift*(dt*_Burn.w)/_Extent.xyz);
+        if (within(rolled))
             halo = _Previous.SampleLevel(sampler_Previous,rolled,0).z;
     }
     float smoke = max(0, advected*(1-dt*.405) - .014*dt);
     smoke += dt*(cool*1.85 + supply*.24) * (1.12+eddy.w*1.31) * max(v.w,soot);
     // Cooler, oxygen-starved pockets release soot even between very hot tongues.
     float rich = (1-smoothstep(.17,.64,energy))*fuel;
-    float envelope = max(max(smoke,liftedAsh),(supply*.146 + rich*.19)*soot);
+    float envelope = max(max(smoke,liftedAsh),(supply*.146 + rich*.19*_Feed + steam*.42)*soot);
     envelope = max(envelope,fuel*_FlowStep.w*(.55+.62*pores.y));
     // Release ash where ambient air mixes into a hot pocket. No extra grid.
     float churn = smoothstep(.022,.21,envelope)*(1-smoothstep(.23,.84,envelope));
@@ -276,4 +355,127 @@ void Transport(uint3 i : SV_DispatchThreadID)
     // A bottom fade extinguishes a low, horizontal fuel bed before the first parcel rises.
     float fade = edge.x*saturate((1-uv.y)*11)*edge.z;
     _State[i] = float4(temp*fade, min(1.5,envelope)*fade, min(.78,halo)*fade, max(soot,v.w*(1-.32*dt)));
+}
+
+// Light inside the smoke at half resolution: what is left of the sky from above, and the glow
+// of the flames below and beside. Shared by every pixel, in place of two reads per step.
+[numthreads(4,4,4)]
+void Shine(uint3 i : SV_DispatchThreadID)
+{
+    float3 uv = (i+.5)*2/_Grid.xyz;
+    float3 probe = _Burn.w/_Extent.xyz;
+    float above = 0, reach = .05;
+    [loop]
+    for (int k=0;k<7;k++)
+    {
+        float3 at = uv+float3(-.22,1,.14)*reach*probe;
+        if (at.y>1) break;
+        float4 gas = _Previous.SampleLevel(sampler_Previous,at,0);
+        above += (gas.y*3.1+gas.z*1.6)*(.055+.024*k);
+        reach += .055+.024*k;
+    }
+    float glow = 0;
+    [loop]
+    for (int j=0;j<14;j++)
+    {
+        // Two rings of directions, more of them downward because smoke sits above its fire.
+        float turn = j*2.3999, drop = .34-1.28*((j+.5)/14);
+        float3 dir = float3(cos(turn)*sqrt(1-drop*drop*.9),drop,sin(turn)*sqrt(1-drop*drop*.9));
+        float away = (j&1) ? .17 : .38;
+        float4 gas = _Previous.SampleLevel(sampler_Previous,uv+dir*away*probe,0);
+        glow += smoothstep(.12,.8,gas.x)*exp2(-1.4*gas.y)*((j&1) ? 1.25 : .75);
+    }
+    float4 own = _Previous.SampleLevel(sampler_Previous,uv,0);
+    _Shade[i] = float4(exp2(-above*2.9),glow/14,own.y+own.z,0);
+}
+
+[numthreads(1,1,1)]
+void Open(uint3 i : SV_DispatchThreadID)
+{
+    _Span[0] = _Span[1] = _Span[2] = 65535u;
+    _Span[3] = _Span[4] = _Span[5] = 0u;
+}
+
+// The gas at the time of this frame. Both steps are moved along the updraft toward that moment,
+// so a fire simulated 15 times a second still rises smoothly.
+[numthreads(4,4,4)]
+void Present(uint3 i : SV_DispatchThreadID)
+{
+    float3 uv = (i+.5)/_Grid.xyz;
+    float3 world = _Lower.xyz + uv*_Extent.xyz;
+    float3 a = (world-_PriorLower.xyz)/_PriorExtent.xyz, b = (world-_Flecks.xyz)/_FlecksExtent.xyz;
+    float part = _FlowStep.y;
+    float4 older = within(a) ? _Previous.SampleLevel(sampler_Previous,a,0) : 0;
+    float4 newer = within(b) ? _Latest.SampleLevel(sampler_Latest,b,0) : 0;
+    float hot = max(older.x,newer.x);
+    float3 lift = (_Drift.xyz + float3(0,(.72+.6*hot)*_Burn.w,0))*_FlowStep.x*saturate((older.x+older.y+newer.x+newer.y)*4);
+    a -= lift*part/_PriorExtent.xyz;
+    b += lift*(1-part)/_FlecksExtent.xyz;
+    older = within(a) ? _Previous.SampleLevel(sampler_Previous,a,0) : 0;
+    newer = within(b) ? _Latest.SampleLevel(sampler_Latest,b,0) : 0;
+    float4 gas = lerp(older,newer,part);
+    _State[i] = gas;
+    if (((i.x|i.y|i.z)&1u)==0u && (gas.x>.03 || gas.y+gas.z>.06))
+    {
+        InterlockedMin(_Span[0],i.x); InterlockedMin(_Span[1],i.y); InterlockedMin(_Span[2],i.z);
+        InterlockedMax(_Span[3],i.x); InterlockedMax(_Span[4],i.y); InterlockedMax(_Span[5],i.z);
+    }
+}
+
+float4 chance(uint n)
+{
+    uint a = scramble(n*747796405u+2891336453u), b = scramble(a^0x9e3779b9u);
+    return float4(a&65535u,a>>16,b&65535u,b>>16)/65535.0;
+}
+
+// Two registers per ember: where it is and how much of its life is left, its velocity and its seed.
+[numthreads(32,1,1)]
+void Fly(uint3 i : SV_DispatchThreadID)
+{
+    uint id = i.x;
+    float dt = _Tick.x;
+    if (dt<0) { _Embers[id*2] = 0; _Embers[id*2+1] = 0; return; }
+    float4 body = _Embers[id*2], way = _Embers[id*2+1];
+    uint now = (uint)_Tick.w;
+    float4 luck = chance(id+now*641u);
+    float pace = sqrt(_Burn.w);
+    if (body.w<=0)
+    {
+        // Embers leave in small bursts, as a knot in the wood bursts.
+        uint crowd = id/6u;
+        float4 pop = chance(crowd*131u+(now/3u)*977u);
+        bool burst = pop.x < .035*saturate(_Tick.y);
+        float often = (burst ? 9 : .55)*_Tick.y;
+        if (id>=(uint)_Tick.z || luck.x>1-exp(-often*dt)) return;
+        uint slot = burst ? (uint)(pop.y*127.99) : (uint)(luck.y*127.99);
+        uint origin = _Origins[slot];
+        if (origin==0) origin = _Origins[(slot+37u)&127u];
+        if (origin==0) return;
+        float3 uv = float3((origin>>16)&255u,(origin>>8)&255u,origin&255u)/255;
+        float4 more = chance(id*7919u+now);
+        float turn = 6.2832*more.x;
+        float kick = burst ? lerp(.9,2.6,more.y) : lerp(.2,.8,more.y);
+        body.xyz = _Flecks.xyz + uv*_FlecksExtent.xyz + (more.xyz-.5)*.02*_Burn.w;
+        way.xyz = pace*float3(cos(turn)*kick*.62,kick*lerp(.75,1.5,more.z),sin(turn)*kick*.62);
+        way.w = luck.z;
+        body.w = 1;
+    }
+    else
+    {
+        float3 uv = (body.xyz-_Lower.xyz)/_Extent.xyz;
+        float heat = within(uv) ? _Previous.SampleLevel(sampler_Previous,uv,0).x : 0;
+        float3 q = (body.xyz-_Anchor.xyz)/_Burn.w;
+        float3 eddy = _Pattern.SampleLevel(sampler_Pattern,q*.83-float3(.02,.37,-.03)*_FlowStep.z,0).xyz-.5;
+        float3 curl = _Pattern.SampleLevel(sampler_Pattern,q*2.3-float3(.11,.52,.07)*_FlowStep.z,0).zxy-.5;
+        // Light ash follows the air at once. Heavier flecks fly on and fall.
+        float heavy = way.w*way.w;
+        float3 air = _Drift.xyz*.8 + pace*float3(0,.42+1.9*heat,0);
+        air += pace*(eddy*3.1+curl*2.4)*(.45+.55*_Drift.w)*(.55+.6*heat);
+        way.xyz += (air-way.xyz)*saturate(dt*lerp(4.6,1.1,heavy));
+        way.y -= dt*lerp(.3,4.6,heavy)*(1-.6*saturate(heat));
+        body.xyz += way.xyz*dt;
+        body.w -= dt/lerp(.75,2.7,frac(way.w*7.31));
+    }
+    _Embers[id*2] = body;
+    _Embers[id*2+1] = way;
 }

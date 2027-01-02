@@ -8,19 +8,28 @@ namespace Genesis.Flame
     // meshes with Read/Write disabled and on separate material slots with unrelated shaders.
     internal sealed class FireSkin
     {
+        static readonly int Middle = Shader.PropertyToID("_Middle"), Half = Shader.PropertyToID("_Half"),
+            Fibre = Shader.PropertyToID("_Fibre");
         public readonly Renderer target;
         readonly SkinnedMeshRenderer skinned;
         readonly MeshFilter filter;
         readonly Mesh baked;
         readonly MaterialPropertyBlock[] slots;
+        readonly Bounds[] shapes;
+        // The slowest slot decides how far the front has to run.
+        public readonly float Slowest = 1f;
         public readonly float Crackle;
+        // Levels of an LODGroup that show this renderer, one bit each. Zero without a group.
+        public int Levels;
+        public int Group = -1;
+        public bool Feeds = true, Shown = true;
         public bool Valid => slots != null;
         public bool Ready => target && target.enabled && !target.forceRenderingOff &&
             target.gameObject.activeInHierarchy && (skinned ? skinned.sharedMesh != null : filter && filter.sharedMesh);
         public Bounds Bounds => target.bounds;
         bool Batched => !skinned && target.isPartOfStaticBatch;
 
-        public FireSkin(Renderer r, Fuel preset, int interiorSlot = -1)
+        public FireSkin(Renderer r, Fuel preset, int interiorSlot = -1, int order = 0)
         {
             target = r;
             skinned = r as SkinnedMeshRenderer;
@@ -34,6 +43,7 @@ namespace Genesis.Flame
             }
             var mats = r.sharedMaterials;
             slots = new MaterialPropertyBlock[Batched ? Mathf.Max(1,mats.Length) : mesh.subMeshCount];
+            shapes = new Bounds[slots.Length];
             for (int i=0;i<slots.Length;i++)
             {
                 var m = mats.Length > 0 ? mats[Mathf.Min(i,mats.Length-1)] : null;
@@ -44,6 +54,14 @@ namespace Genesis.Flame
                 data.SetVector("_FuelType",p);
                 // A burning film can skim masonry or metal without feeding a timber-sized plume.
                 data.SetFloat("_HeatYield",fuel == Fuel.Metal ? .68f : fuel == Fuel.Stone ? .78f : 1f);
+                // Every piece has its own grain and catches at its own pace, so a wall of planks
+                // does not light as one sheet.
+                var seed = new Vector3(Mathf.Repeat(order*.618f,1f),Mathf.Repeat(order*.381f+.27f,1f),Mathf.Repeat(order*.753f+.61f,1f));
+                float slow = (1f+.28f*Mathf.Repeat(order*.618f+.11f,1f))/Pace(fuel);
+                Slowest = i == 0 ? slow : Mathf.Max(Slowest,slow);
+                data.SetVector("_Piece",new Vector4(seed.x,seed.y,seed.z,slow));
+                int part = (Batched ? ((MeshRenderer)r).subMeshStartIndex : 0)+i;
+                if (!skinned && part < mesh.subMeshCount) shapes[i] = mesh.GetSubMesh(part).bounds;
                 if (i == interiorSlot)
                     data.SetFloat("_CutFace",1f);
                 // Respect cut-out foliage and cloth, without requiring the source to have a texture.
@@ -114,6 +132,12 @@ namespace Genesis.Flame
             return word == key;
         }
 
+        // How readily a flame runs over each fuel, against wood.
+        static float Pace(Fuel fuel) => fuel switch
+        {
+            Fuel.Oil => 1.5f, Fuel.Leaves => 1.4f, Fuel.Fabric => 1.3f, Fuel.Stone => .85f, Fuel.Metal => .8f, _ => 1f
+        };
+
         // Char depth, soot yield, wood-fibre anisotropy, crackle. No gameplay values.
         static Vector4 Properties(Fuel fuel) => fuel switch
         {
@@ -147,9 +171,15 @@ namespace Genesis.Flame
             // This renderer owns a run of its submeshes, one for each material.
             int first = Batched ? ((MeshRenderer)target).subMeshStartIndex : 0;
             int count = Mathf.Min(slots.Length,mesh.subMeshCount-first);
+            var scale = new Vector3(pose.GetColumn(0).magnitude,pose.GetColumn(1).magnitude,pose.GetColumn(2).magnitude);
             for (int i=0;i<count;i++)
             {
                 if (mesh.GetTopology(first+i) != MeshTopology.Triangles) continue;
+                var half = Vector3.Scale(shapes[i].extents,scale);
+                slots[i].SetVector(Middle,Vector3.Scale(shapes[i].center,scale));
+                slots[i].SetVector(Half,new Vector4(half.x,half.y,half.z,skinned ? 0 : 1));
+                slots[i].SetVector(Fibre,half.x > half.y && half.x > half.z ? Vector3.right :
+                    half.z > half.y && half.z > half.x ? Vector3.forward : Vector3.up);
                 if (sample) buffer.DrawMesh(mesh,pose,capture,first+i,0,slots[i]);
                 if (!stain) continue;
                 var rp = new RenderParams(charred)

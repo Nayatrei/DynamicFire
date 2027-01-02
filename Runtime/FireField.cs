@@ -43,8 +43,9 @@ namespace Genesis.Flame
         {
             if (count == 0 || !DynamicFire.Supported) { Dispose(); return; }
             volume ??= new FireVolume();
-            volume.Display(null,region,layer,region.center,region.center,height,heat,0,1,wind/count,
-                DynamicFire.Detail.Low,detail,dt,sites,count,strengths:strengths);
+            volume.Display(null,region,layer,new FireVolume.Blaze { start = region.center, front = region.center,
+                rise = Vector3.up, drift = wind/count, size = height, heat = heat, glow = heat, spread = 1, feed = 1,
+                sites = sites, count = count, strengths = strengths, adaptive = true },DynamicFire.Detail.Low,detail,dt);
             if (emitter && detail.sound > 0)
             {
                 sound ??= new FireSound(emitter.gameObject);
@@ -87,8 +88,9 @@ namespace Genesis.Flame
             }
             if (!faces[0].Ready) { Dispose(); return false; }
             volume ??= new FireVolume();
-            volume.Display(faces,bounds,target.gameObject.layer,root,top,height,strength,charred,spread,
-                velocity,DynamicFire.Detail.Low,detail,dt,structure:structure);
+            volume.Display(faces,bounds,target.gameObject.layer,new FireVolume.Blaze { start = root, front = top,
+                rise = Vector3.up, drift = velocity, size = height, heat = strength, glow = strength, wear = charred,
+                spread = spread, feed = 1, structure = structure, adaptive = true },DynamicFire.Detail.Low,detail,dt);
             return true;
         }
 
@@ -104,8 +106,7 @@ namespace Genesis.Flame
                 float progress=Mathf.SmoothStep(0,1,Mathf.Clamp01(age/5.1f));
                 float remaining=Mathf.Clamp01(1-age/duration);
                 if(age<=dt) volume.Scatter(point,5.1f);
-                volume.Display(faces,new Bounds(point,Vector3.one*.4f),layer,point,point,height,
-                    .61f*(1-progress),1,1,velocity,DynamicFire.Detail.Low,detail,dt,timber,count,remaining,structure:true);
+                Fall(.61f*(1-progress),timber,count,remaining);
                 return;
             }
             float coal=Mathf.Clamp01(1-age/5f);
@@ -116,8 +117,13 @@ namespace Genesis.Flame
             sites[0]=new Vector4(point.x-.92f*radius,point.y,point.z+.32f*radius,radius);
             sites[1]=new Vector4(point.x+.86f*radius,point.y,point.z+.71f*radius,.83f*radius);
             sites[2]=new Vector4(point.x+.14f*radius,point.y,point.z-.74f*radius,.92f*radius);
-            volume.Display(faces,new Bounds(point,Vector3.one*.4f),layer,point,point,height,
-                strength,1,1,velocity,DynamicFire.Detail.Low,detail,dt,sites,3,coal,structure:true);
+            Fall(strength,sites,3,coal);
+
+            void Fall(float strong, Vector4[] hot, int pieces, float embers) =>
+                volume.Display(faces,new Bounds(point,Vector3.one*.4f),layer,new FireVolume.Blaze { start = point,
+                    front = point, rise = Vector3.up, drift = velocity, size = height, heat = strong, glow = strong,
+                    wear = 1, spread = 1, feed = 1, sites = hot, count = pieces, coals = embers, structure = true,
+                    adaptive = true },DynamicFire.Detail.Low,detail,dt);
         }
 
         void ClearSites() { count=0; heat=0; wind=Vector3.zero; }
