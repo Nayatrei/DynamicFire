@@ -18,6 +18,7 @@ namespace Genesis.Flame
         public bool Ready => target && target.enabled && !target.forceRenderingOff &&
             target.gameObject.activeInHierarchy && (skinned ? skinned.sharedMesh != null : filter && filter.sharedMesh);
         public Bounds Bounds => target.bounds;
+        bool Batched => !skinned && target.isPartOfStaticBatch;
 
         public FireSkin(Renderer r, Fuel preset, int interiorSlot = -1)
         {
@@ -32,7 +33,7 @@ namespace Genesis.Flame
                 baked.MarkDynamic();
             }
             var mats = r.sharedMaterials;
-            slots = new MaterialPropertyBlock[mesh.subMeshCount];
+            slots = new MaterialPropertyBlock[Batched ? Mathf.Max(1,mats.Length) : mesh.subMeshCount];
             for (int i=0;i<slots.Length;i++)
             {
                 var m = mats.Length > 0 ? mats[Mathf.Min(i,mats.Length-1)] : null;
@@ -126,19 +127,30 @@ namespace Genesis.Flame
 
         public void Prepare()
         {
-            if (skinned && Ready) skinned.BakeMesh(baked);
+            // The baked vertices already carry the Transform's scale. Draw them with its pose alone.
+            if (skinned && Ready) skinned.BakeMesh(baked,false);
+        }
+
+        Matrix4x4 Pose()
+        {
+            if (!skinned) return target.localToWorldMatrix;
+            var at = target.transform;
+            return Matrix4x4.TRS(at.position,at.rotation,Vector3.one);
         }
 
         public void Draw(CommandBuffer buffer, Material capture, Material charred, bool sample, bool stain, Camera preview = null)
         {
             if (!Ready) return;
             var mesh = skinned ? baked : filter.sharedMesh;
-            var pose = skinned ? skinned.localToWorldMatrix : target.localToWorldMatrix;
-            int count = Mathf.Min(slots.Length,mesh.subMeshCount);
+            var pose = Pose();
+            // Static batching replaces the mesh of every member with one combined mesh.
+            // This renderer owns a run of its submeshes, one for each material.
+            int first = Batched ? ((MeshRenderer)target).subMeshStartIndex : 0;
+            int count = Mathf.Min(slots.Length,mesh.subMeshCount-first);
             for (int i=0;i<count;i++)
             {
-                if (mesh.GetTopology(i) != MeshTopology.Triangles) continue;
-                if (sample) buffer.DrawMesh(mesh,pose,capture,i,0,slots[i]);
+                if (mesh.GetTopology(first+i) != MeshTopology.Triangles) continue;
+                if (sample) buffer.DrawMesh(mesh,pose,capture,first+i,0,slots[i]);
                 if (!stain) continue;
                 var rp = new RenderParams(charred)
                 {
@@ -147,7 +159,7 @@ namespace Genesis.Flame
                     lightProbeUsage = LightProbeUsage.Off, reflectionProbeUsage = ReflectionProbeUsage.Off
                 };
                 if (preview) FireVolume.ForPreview(ref rp,preview,target);
-                Graphics.RenderMesh(rp,mesh,i,pose);
+                Graphics.RenderMesh(rp,mesh,first+i,pose);
             }
         }
         public void Dispose() => FireVolume.Free(baked);
