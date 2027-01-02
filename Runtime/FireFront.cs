@@ -44,6 +44,7 @@ namespace Genesis.Flame
                 var m=new Material(Resources.Load<Shader>("GenesisDynamicFire/"+key)) { hideFlags=HideFlags.HideAndDontSave };
                 m.SetTexture("_BurnMap",state);
                 m.SetTexture("_Pattern",pattern);
+                m.SetTexture("_Weave",FireVolume.Strands);
                 m.SetFloat("_Spacing",map.spacing);
                 return m;
             }

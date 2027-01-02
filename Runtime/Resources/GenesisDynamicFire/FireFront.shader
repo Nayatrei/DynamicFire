@@ -11,22 +11,31 @@ Shader "Hidden/GenesisDynamicFire/FireFront"
             #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
-            #include "UnityCG.cginc"
-            sampler3D _Pattern;
+            #pragma multi_compile_instancing
+            #pragma multi_compile_fog
+            #include "FireAir.cginc"
+            sampler3D _Weave;
             sampler2D _BurnMap;
             float4 _Look, _Wind, _Tint;
             float _Clock, _Spacing, _Rise;
+            struct Patch { float4 vertex:POSITION; float2 uv:TEXCOORD0; float2 cell:TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings
             {
                 float4 pos:SV_POSITION;
                 float2 uv:TEXCOORD0;
                 float4 energy:TEXCOORD1;
                 float3 noise:TEXCOORD2;
-                float fade:TEXCOORD3;
+                // Distance fade, fog, and a number of its own for each tongue.
+                float3 fade:TEXCOORD3;
+                UNITY_VERTEX_OUTPUT_STEREO
             };
-            Varyings vert(float4 vertex:POSITION,float2 uv:TEXCOORD0,float2 cell:TEXCOORD1)
+            Varyings vert(Patch v)
             {
                 Varyings o=(Varyings)0;
+                UNITY_SETUP_INSTANCE_ID(v);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                float4 vertex=v.vertex;
+                float2 uv=v.uv, cell=v.cell;
                 float4 e=tex2Dlod(_BurnMap,float4(cell,0,0));
                 if(e.z<.002) { o.pos=float4(0,0,-2,1);return o; }
                 e.w=e.w>.85?2:e.w*2;
@@ -49,36 +58,44 @@ Shader "Hidden/GenesisDynamicFire/FireFront"
                 o.uv=uv;
                 o.noise=vertex.xyz*.47+offset*.29;
                 o.energy=e;
-                o.fade=smoothstep(.38,1.82,distanceToEye)*(e.w>1.5?1:lerp(.83,.12,e.w));
+                o.fade=float3(smoothstep(.38,1.82,distanceToEye)*(e.w>1.5?1:lerp(.83,.12,e.w)),airAt(vertex.xyz+offset),seed);
                 return o;
             }
             float4 frag(Varyings i):SV_Target
             {
-                float h=i.uv.y;
-                float x=i.uv.x*2-1;
+                float h=i.uv.y, x=i.uv.x*2-1, seed=i.fade.z, air=i.fade.y;
                 float3 p=i.noise;
                 p.y-=_Clock*.38;
-                float4 eddy=tex3D(_Pattern,p*.58);
-                float4 grain=tex3D(_Pattern,p*1.14+eddy.yzx*.26+float3(.1,-_Clock*.24,0));
-                float4 sparks=tex3D(_Pattern,p*2.95+grain.xyz*.31);
-                float wisp=eddy.y*.46+grain.g*.35+sparks.x*.19;
-                float flank=abs(x+(eddy.x-.5)*.67*h+(grain.r-.5)*.33);
-                float mask=smoothstep(.0,.085,h)*(1-smoothstep(.65,.99,abs(x)));
-                float wick=saturate(1.18-h*1.76-flank*.94+(wisp-.52)*2.05);
-                float heat=wick*i.energy.x;
-                float fire=mask*smoothstep(.19,.78,heat)*saturate(1.49-1.98*h);
-                float3 orange=lerp(float3(.82,.068,.01),float3(3.24,.68,.043),smoothstep(.21,.73,heat));
-                orange=lerp(orange,float3(5.52,2.71,.65),smoothstep(.8,1.1,heat+.35*(sparks.g-.53)));
-                float vapor=mask*smoothstep(.09,.51,h)*(1-smoothstep(.47,1,h))*i.energy.z;
-                float smoke=saturate((wisp-.18-flank*.37)*vapor*1.5*_Look.y);
+                float4 billow=tex3D(_Weave,p*.58);
+                // Strands run up each tongue at the scale of the tongue, whatever the cell size.
+                float3 q=float3(x*.17+seed*5.3,h*.30-_Clock*(.62+.3*seed),seed*3.7+_Clock*.07);
+                float4 coarse=tex3D(_Weave,q);
+                float4 fine=tex3D(_Weave,q*2.3+float3((coarse.a-.5)*.22,-_Clock*.31,.37));
+                float sway=x+(coarse.a-.5)*1.5*h+(fine.a-.5)*.5*h;
+                // Wide at the foot, drawn out at the tip, and split by the strands on the way up.
+                float girth=.58*sqrt(saturate(1.02-h))*(1-.42*h)+.02;
+                float core=1-abs(sway)/girth;
+                float torn=(coarse.b-.47)*(.35+1.25*h)+(fine.b-.47)*(.20+.85*h);
+                // The quad starts below the ground. Fade the foot in above it, so no edge shows.
+                float foot=smoothstep(.13,.34,h)*(1-smoothstep(.72,1,abs(x)));
+                // Tongues take turns. Some stand tall while their neighbours only lick the ground.
+                float turn=.5+.5*sin(_Clock*(1.1+1.7*seed)+seed*61);
+                float heat=(core*.80+torn+.10+(turn-.55)*.44+(billow.r-.45)*.5-h*.52)*i.energy.x;
+                float fire=foot*smoothstep(.12,.52,heat)*(1-smoothstep(.72,1,h));
+                float3 orange=lerp(float3(.82,.068,.01),float3(3.24,.68,.043),smoothstep(.16,.66,heat));
+                orange=lerp(orange,float3(5.52,2.71,.65),smoothstep(.66,1.22,heat+.35*(fine.b-.5)));
+                float vapor=foot*smoothstep(.16,.56,h)*(1-smoothstep(.47,1,h))*i.energy.z;
+                float wisp=billow.r*.72+coarse.b*.2;
+                float smoke=saturate((wisp-.20-abs(sway)*.34)*vapor*1.5*_Look.y);
                 if(i.energy.w>1.5)
                 {
-                    float steam=saturate((wisp-.24-flank*.24)*vapor*4.5*_Look.y);
-                    return float4(float3(.65,.75,.81)*steam,steam)*i.fade;
+                    float steam=saturate((wisp-.26-abs(sway)*.22)*vapor*4.5*_Look.y);
+                    return float4(lerp(unity_FogColor.rgb,float3(.65,.75,.81),air)*steam,steam)*i.fade.x;
                 }
-                float3 c=orange*(fire*_Look.x+mask*.075*i.energy.x*_Look.z)*_Tint.rgb;
-                c+=lerp(float3(.058,.047,.042),float3(.21,.175,.152),saturate(h+grain.g-.46))*smoke;
-                return float4(c,saturate(smoke+fire*_Look.x))*i.fade;
+                float3 c=orange*(fire*_Look.x+foot*saturate(core)*.06*i.energy.x*_Look.z)*_Tint.rgb;
+                c+=lerp(float3(.058,.047,.042),float3(.21,.175,.152),saturate(h+(billow.g-billow.r)*2.2))*smoke;
+                float cover=saturate(smoke+fire*_Look.x);
+                return float4(c*air+unity_FogColor.rgb*cover*(1-air),cover)*i.fade.x;
             }
             ENDHLSL
         }

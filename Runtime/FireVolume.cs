@@ -74,6 +74,7 @@ namespace Genesis.Flame
 
         static int users;
         static RenderTexture pattern, weave;
+        internal static Texture Strands => weave;
         static Mesh cube, sparks;
         static ComputeShader solver;
         static int clear, fill, inject, shine, present, open, fly;
