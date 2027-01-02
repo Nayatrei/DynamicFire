@@ -7,6 +7,7 @@
     <a href="https://nayatrei.github.io/DynamicFire/"><strong>브라우저에서 해 보기</strong></a> ·
     <a href="#바로-시작하기">바로 시작하기</a> ·
     <a href="#게임에서-불-붙이기">코드</a> ·
+    <a href="#threejs에서-쓰기">three.js</a> ·
     <a href="#더-알아보기">더 알아보기</a> ·
     <a href="../LICENSE.md">MIT</a> ·
     <a href="../README.md">English</a>
@@ -100,6 +101,37 @@ public sealed class Torch : MonoBehaviour
 https://raw.githubusercontent.com/Nayatrei/DynamicFire/main/AGENTS.md 를 읽고
 내 Unity 프로젝트에 Dynamic Fire를 넣어 줘. 횃불이 나무 상자에 닿으면 불이 붙고, 비가 오면 꺼지게 해 줘.
 ```
+
+## three.js에서 쓰기
+
+같은 불을 웹 게임과 웹 페이지에서도 쓸 수 있습니다. AI 코딩 도구용 스킬이고, 안에 든 코드는 스킬 없이도 쓸 수 있습니다.
+
+![three.js에서 불씨가 닿고 2초, 5초, 8초 뒤의 판자 울타리와 불을 끈 뒤의 모습](pictures/threejs.webp)
+
+**AI 도구로.** 프로젝트 폴더에서 아래 줄을 실행하고 쓰는 도구를 고르세요. [`Skills~/threejs-dynamic-fire`](../Skills~/threejs-dynamic-fire) 폴더를 그 도구의 스킬 폴더에 직접 복사해도 됩니다.
+
+```bash
+npx skills add https://github.com/Nayatrei/DynamicFire --skill threejs-dynamic-fire
+```
+
+```text
+threejs-dynamic-fire 스킬로 상자를 클릭한 곳에 불이 붙게 해 줘. 위로 타고 오르다가 비가 오면 꺼지게 해 줘.
+```
+
+**직접.** 그 폴더의 `assets/fire-kit`을 복사하세요. 빌드 과정이 없는 페이지라면 파일 하나로 된 `assets/dynamic-fire.js`를 쓰면 됩니다.
+
+```js
+import { FireSystem } from './fire-kit';                // 또는 './dynamic-fire.js'
+
+const fires = new FireSystem(renderer, scene, camera);  // 한 번만
+const fire = fires.add(crate, { fuel: 'wood' });        // 장면에 있는 메시나 그룹
+fire.ignite(hit.point);                                 // 레이캐스트가 맞은 곳
+
+fires.update(deltaSeconds);                             // 매 프레임, 그리기 전에
+fire.extinguish();                                      // 탄 자국은 남습니다
+```
+
+three.js 0.170 이상과 `WebGLRenderer`가 필요합니다. 부서지는 조각, 땅불, VR은 Unity 패키지에만 있습니다. [전체 안내](../Skills~/threejs-dynamic-fire/SKILL.md)
 
 ---
 
@@ -225,8 +257,9 @@ public sealed class Meadow : MonoBehaviour
 <summary><strong>어디서 돌아가고, 어디서 아직 안 돌려 봤나요</strong></summary>
 
 - **필요한 것:** Unity 6000.3, URP 17.3, 컴퓨트 셰이더를 지원하는 그래픽 카드. 실행 중에는 `DynamicFire.Supported`로 확인합니다.
-- **안 되는 곳:** 빌트인 파이프라인, HDRP, WebGL 빌드. [브라우저 데모](https://nayatrei.github.io/DynamicFire/)는 three.js로 따로 만든 버전입니다.
+- **안 되는 곳:** 빌트인 파이프라인, HDRP, WebGL 빌드. 웹에서는 [three.js 버전](#threejs에서-쓰기)을 쓰세요. [브라우저 데모](https://nayatrei.github.io/DynamicFire/)도 그것으로 만들었습니다.
 - **만들어 두었지만 기기에서는 안 돌려 본 곳:** VR 헤드셋(싱글 패스 인스턴스드), Mac, iPhone, iPad. 셰이더 컴파일은 됩니다.
+- **three.js 버전**은 three.js 0.170, 0.184, 0.188로 소프트웨어 렌더러에서 확인했습니다. 휴대폰과 그래픽 카드에서의 속도는 아직 재지 않았습니다.
 - **Depth Texture**는 URP 에셋에서 꺼져 있어도 됩니다. 불이 타는 동안 패키지가 직접 요청합니다. 프로젝트가 따로 준비한다면 `DynamicFire.RequestDepthTexture = false`로 두세요.
 - **크기:** 내려받는 크기는 약 13MB입니다. 거의 다 예제와 브라우저 데모이고, 둘 다 게임에는 들어가지 않습니다.
 - **표면:** 구멍이 뚫린 잎과 천도 탑니다. 버텍스를 움직이거나 스스로 구멍을 내는 셰이더라면 같은 자리에 평범한 메시를 두고 그것을 태우세요.
@@ -238,6 +271,7 @@ public sealed class Meadow : MonoBehaviour
 
 - **테스트:** `Packages/manifest.json`에 `"testables": ["com.genesisframeworks.dynamicfire"]`를 넣고 **Window → General → Test Runner**에서 실행합니다.
 - **데모 페이지:** `Demo~`에 있고 빌드가 필요 없습니다. `python3 -m http.server -d Demo~`를 실행하고 http://localhost:8000 을 여세요. Unity는 `~`로 끝나는 폴더를 읽지 않습니다.
+- **three.js 버전:** `Skills~/threejs-dynamic-fire`에 있고, TypeScript 원본은 그 안의 `assets`에 있습니다.
 - **기여자와 AI를 위한 안내:** [AGENTS.md](../AGENTS.md). **바뀐 점:** [CHANGELOG.md](../CHANGELOG.md).
 
 </details>

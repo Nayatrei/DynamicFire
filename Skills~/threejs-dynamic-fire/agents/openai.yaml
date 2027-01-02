@@ -1,0 +1,4 @@
+interface:
+  display_name: "Three.js Dynamic Fire"
+  short_description: "Set any Three.js mesh on fire, with a front that climbs, spreads, chars and can be put out"
+  default_prompt: "Use $threejs-dynamic-fire to set an object in this Three.js scene on fire where it is hit, let the fire climb and spread, and put it out again."

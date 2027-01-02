@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The fire for three.js is in the repository as a skill for AI coding tools: `Skills~/threejs-dynamic-fire`, version 1.0.0. Unity skips the folder, so nothing changes for a Unity project.
+
 ## 1.2.1
 
 - The components are under **Add Component → Celestial Cycle** now: **Dynamic Fire**, **Fire Igniter** and **Samples → Timber Hearth**. They were under **Genesis**. Scenes, prefabs and scripts that use them need no change.

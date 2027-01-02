@@ -7,6 +7,7 @@
     <a href="https://nayatrei.github.io/DynamicFire/"><strong>Try it in your browser</strong></a> ·
     <a href="#quick-start">Quick start</a> ·
     <a href="#light-it-from-your-game">Code</a> ·
+    <a href="#use-it-in-threejs">three.js</a> ·
     <a href="#more">More</a> ·
     <a href="LICENSE.md">MIT</a> ·
     <a href="Documentation~/README.ko.md">한국어</a>
@@ -100,6 +101,37 @@ Any assistant that can read a file can wire this up. Paste this, and change the 
 Read https://raw.githubusercontent.com/Nayatrei/DynamicFire/main/AGENTS.md
 Then add Dynamic Fire to my Unity project. I want the wooden crates to catch fire when a torch hits them and go out when it rains.
 ```
+
+## Use it in three.js
+
+The same fire for web games and pages. It is a skill for AI coding tools, and the code inside works without one.
+
+![A board fence in three.js 2, 5 and 8 seconds after a spark, and after the fire is put out](Documentation~/pictures/threejs.webp)
+
+**With an AI tool.** Run this in your project and pick your tool, or copy the folder [`Skills~/threejs-dynamic-fire`](Skills~/threejs-dynamic-fire) into its skills folder yourself.
+
+```bash
+npx skills add https://github.com/Nayatrei/DynamicFire --skill threejs-dynamic-fire
+```
+
+```text
+Use the threejs-dynamic-fire skill. I want the crate to catch fire where I click it, burn upwards and go out when it rains.
+```
+
+**By hand.** Copy `assets/fire-kit` from that folder, or the single file `assets/dynamic-fire.js` if your page has no build step.
+
+```js
+import { FireSystem } from './fire-kit';                // or './dynamic-fire.js'
+
+const fires = new FireSystem(renderer, scene, camera);  // once
+const fire = fires.add(crate, { fuel: 'wood' });        // any mesh or group in your scene
+fire.ignite(hit.point);                                 // where a raycast hit it
+
+fires.update(deltaSeconds);                             // every frame, before you render
+fire.extinguish();                                      // the char stays
+```
+
+It needs three.js 0.170 or newer with `WebGLRenderer`. Breaking pieces, ground fire and VR are in the Unity package only. [Full guide](Skills~/threejs-dynamic-fire/SKILL.md)
 
 ---
 
@@ -225,8 +257,9 @@ Call `Dispose` on `FireField`, `FireFront` and `Firebrands` when their owner is 
 <summary><strong>What it runs on, and what nobody has tried yet</strong></summary>
 
 - **Needs:** Unity 6000.3, URP 17.3 and a graphics card with compute shaders. `DynamicFire.Supported` tells you at run time.
-- **Doesn't run in:** the Built-in pipeline, HDRP and WebGL builds. The [browser demo](https://nayatrei.github.io/DynamicFire/) is a separate version in three.js.
+- **Doesn't run in:** the Built-in pipeline, HDRP and WebGL builds. For the web there is a [three.js version](#use-it-in-threejs), and the [browser demo](https://nayatrei.github.io/DynamicFire/) is made with it.
 - **Built for, but not tried on a device yet:** VR headsets (single-pass instanced), Macs, iPhones and iPads. The shaders compile for them.
+- **The three.js version** was checked with three.js 0.170, 0.184 and 0.188 in a software renderer. Its speed on phones and graphics cards has not been measured.
 - **Depth Texture** may stay off in your URP asset. The package asks for depth itself while something burns. Set `DynamicFire.RequestDepthTexture = false` if your project supplies it.
 - **Size:** about 13 MB to download. Nearly all of it is the sample and the browser demo, and neither goes into your game.
 - **Surfaces:** cut-out leaves and cloth work. Shaders that move vertices or make their own holes need a plain mesh in the same place to burn instead.
@@ -238,6 +271,7 @@ Call `Dispose` on `FireField`, `FireFront` and `Firebrands` when their owner is 
 
 - **Tests:** add `"testables": ["com.genesisframeworks.dynamicfire"]` to `Packages/manifest.json`, then run them in **Window → General → Test Runner**.
 - **Demo page:** it is in `Demo~` and needs no build. Run `python3 -m http.server -d Demo~` and open http://localhost:8000. Unity ignores folders that end in `~`.
+- **three.js version:** it is in `Skills~/threejs-dynamic-fire`, with the TypeScript source in `assets`.
 - **Notes for contributors and AI tools:** [AGENTS.md](AGENTS.md). **What changed:** [CHANGELOG.md](CHANGELOG.md).
 
 </details>
