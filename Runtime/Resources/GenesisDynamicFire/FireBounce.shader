@@ -58,8 +58,9 @@ Shader "Hidden/GenesisDynamicFire/FireBounce"
                 float3 toFire = (_Lamp.xyz-world)*_Lamp.w;
                 float d2 = dot(toFire,toFire);
                 clip(1-d2);
-                // Broad source. Retain some indirect light in crevices and on grazing edges.
-                float cosine = saturate(dot(n,toFire)*rsqrt(.002+d2));
+                // Broad source: a wall beside the flame is washed by all of it, without a hot spot at the
+                // nearest point. Retain some indirect light in crevices and on grazing edges.
+                float cosine = saturate((dot(n,toFire)+.15)/(.3+sqrt(d2)));
                 float fill = (.19+.81*sqrt(cosine))*(1-d2)*(1-d2)/(1+6.1*d2);
                 // The upper flame also washes adjacent uprights. Preserve the
                 // base falloff on horizontal ground and the original light radius.

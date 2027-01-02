@@ -465,8 +465,7 @@ namespace Genesis.Flame
                 for (int i=1;i<fragmentCount;i++) bounds.Encapsulate((Vector3)fragments[i]);
                 noise = .9f;
             }
-            var size = bounds.size;
-            float h = Mathf.Clamp(.76f * Mathf.Max(size.x,size.z) + .47f * size.y,.12f,4.2f);
+            float h = Mathf.Clamp(FireVolume.Flame(bounds.size),.12f,4.2f);
             if (driving && scale > 0) h = scale;
             if (!contact && !driving && burn > 0)
             {
@@ -491,13 +490,13 @@ namespace Genesis.Flame
                 feed = driving || burn > 0 ? 1 : Mathf.SmoothStep(0,1,dying/Mathf.Max(.0001f,dyingFrom)*1.25f),
                 marks = burnt, markCount = driving ? 0 : markCount,
                 drift = driving ? drift : wind, sites = fragments, count = fragmentCount, coals = residual,
-                preview = preview, adaptive = adaptive
+                preview = preview, adaptive = adaptive, grows = !driving
             },quality,detail,dt);
             if (Application.IsPlaying(gameObject) && heat > 0 && (detail.sound > 0 || detail.light > 0))
             {
                 sound ??= new FireSound(gameObject);
-                var at = fragmentCount > 0 ? bounds.center : driving ? focus :
-                    Vector3.Lerp(start,bounds.center,open);
+                var at = fragmentCount > 0 ? bounds.center : driving ? focus : Vector3.Lerp(start,bounds.center,open);
+                if (fragmentCount <= 0) at += FireVolume.Aside(bounds,at)*(.3f*volume.PlumeHeight);
                 sound.Play(at,volume.PlumeHeight,heat,detail,noise,dt);
             }
             else if (sound != null)

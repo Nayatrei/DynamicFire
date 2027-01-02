@@ -73,6 +73,9 @@ Shader "Hidden/GenesisDynamicFire/FireBody"
                 return lerp(c,white,smoothstep(.96,1.75,k));
             }
 
+            // Integral of smoothstep(0,1,x).
+            float area(float x) { return x<=0 ? 0 : x>=1 ? x-.5 : x*x*x*(1-.5*x); }
+
             float4 frag(Screen input, out float depth : SV_Depth) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
@@ -117,10 +120,13 @@ Shader "Hidden/GenesisDynamicFire/FireBody"
                 float3 lit = 0;
                 float time = _FlowTime+_Structure*frac(dot(_Lower.xz,float2(.14317,.7351)))*4.63;
                 // Squeeze the detail along the ray to what a step can resolve. Across the ray it stays sharp.
-                float narrow = saturate(.055*size/fine);
-                float3 shrink = dir*(1-.28*narrow);
+                float narrow = saturate(.04*size/fine);
+                float3 shrink = dir*(1-.2*narrow);
                 float mid = dot(_Anchor.xyz-eye,dir);
                 int budget = (int)(_Layers*1.25);
+                // Where the last step stood between clear air and full flame.
+                const float outside = -1.2;
+                float before = outside;
                 [loop]
                 for (int j=0; j<budget && walk<t1; ++j)
                 {
@@ -128,8 +134,8 @@ Shader "Hidden/GenesisDynamicFire/FireBody"
                     float3 uv = (world-_Lower.xyz)/_Extent.xyz;
                     float4 v = tex3Dlod(_State,float4(uv,0));
                     // Thinner smoke than this disappears in the hollows of its noise.
-                    if (v.x<.03 && v.y+v.z<.07) { walk += fine*1.9; continue; }
-                    float stride = fine*(v.x>.06 ? .85 : 1.6);
+                    if (v.x<.03 && v.y+v.z<.07 && before<=outside) { walk += fine*1.9; continue; }
+                    float stride = fine*(v.x>.06 ? .95 : 1.7);
                     float dt = min(stride,t1-walk+.3*stride)/size;
                     float3 p = (world-_Anchor.xyz)/size;
                     float3 thin = p-shrink*((walk-mid)/size);
@@ -141,7 +147,7 @@ Shader "Hidden/GenesisDynamicFire/FireBody"
                     float3 bend = (warp.xyz*float3(1,.5,1))*(.06+.20*loose)*_Turbulence;
                     float4 gas = tex3Dlod(_State,float4(saturate(uv+bend*size/_Extent.xyz),0));
 
-                    float body = 0, heat = gas.x;
+                    float body = 0, heat = gas.x, full = outside, form = .6;
                     if (max(v.x,gas.x)>.05)
                     {
                         // Long strands that scroll with the updraft. Two scales, the smaller carried by the larger.
@@ -154,9 +160,15 @@ Shader "Hidden/GenesisDynamicFire/FireBody"
                         // Cool gas survives only in the strands, so the top splits into tongues and the tongues taper.
                         float bite = lerp(.20,1.02,smoothstep(1.0,.18,heat));
                         float h = heat*1.12-(1-weft)*bite+.10*(wide.w-.5);
-                        body = smoothstep(.03,.34,h)*(.22+1.75*weft*weft*weft);
+                        full = max(outside,(h-.03)/.31);
+                        form = .22+1.75*weft*weft*weft;
                         heat = saturate(heat+.25*(weft-.5));
                     }
+                    // All the flame between the last step and this one, not only what this one meets. A wisp
+                    // thinner than a step would otherwise show the offset as a comb in the air.
+                    if (max(before,full)>0)
+                        body = form*(abs(full-before)>.02 ? (area(full)-area(before))/(full-before) : smoothstep(0,1,full));
+                    before = full;
                     float flame = body*_Look.x*5.6;
                     float amber = max(0,lerp(v.x,gas.x,.6)-.07)*_Look.w;
 
@@ -208,7 +220,7 @@ Shader "Hidden/GenesisDynamicFire/FireBody"
                     heatSum += weight*flame*heat;
                     if (density+amber>.12) first = min(first,walk-.37*stride);
                     trans *= 1-opacity;
-                    if (trans<.014) break;
+                    if (trans<.035) break;
                     walk += stride;
                 }
                 float mean = heatSum/max(glow,1e-4);

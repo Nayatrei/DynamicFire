@@ -16,8 +16,8 @@ namespace Genesis.Flame
         readonly Mesh baked;
         readonly MaterialPropertyBlock[] slots;
         readonly Bounds[] shapes;
-        // The slowest slot decides how far the front has to run.
-        public readonly float Slowest = 1f;
+        // The slowest slot decides how far the front has to run, the fastest how far it may have come.
+        public readonly float Slowest = 1f, Fastest = 1f;
         public readonly float Crackle;
         // Levels of an LODGroup that show this renderer, one bit each. Zero without a group.
         public int Levels;
@@ -59,6 +59,7 @@ namespace Genesis.Flame
                 var seed = new Vector3(Mathf.Repeat(order*.618f,1f),Mathf.Repeat(order*.381f+.27f,1f),Mathf.Repeat(order*.753f+.61f,1f));
                 float slow = (1f+.28f*Mathf.Repeat(order*.618f+.11f,1f))/Pace(fuel);
                 Slowest = i == 0 ? slow : Mathf.Max(Slowest,slow);
+                Fastest = i == 0 ? slow : Mathf.Min(Fastest,slow);
                 data.SetVector("_Piece",new Vector4(seed.x,seed.y,seed.z,slow));
                 int part = (Batched ? ((MeshRenderer)r).subMeshStartIndex : 0)+i;
                 if (!skinned && part < mesh.subMeshCount) shapes[i] = mesh.GetSubMesh(part).bounds;

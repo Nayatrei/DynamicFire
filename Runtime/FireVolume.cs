@@ -68,7 +68,8 @@ namespace Genesis.Flame
             public float size, heat, glow, wear, spread, feed, coals;
             public Vector4[] marks, sites, strengths;
             public int markCount, count;
-            public bool structure, adaptive;
+            // A growing flame is as high as the part that burns makes it. Otherwise size is its height.
+            public bool structure, adaptive, grows;
             public Camera preview;
         }
 
@@ -99,6 +100,9 @@ namespace Genesis.Flame
         float elapsed, clock, lastHeat, solidHeight, interval, linger;
         // The box moves with the object. The gas inside stays where it is in the world.
         Vector3 currentLow, currentExtent, previousLow, previousExtent, anchor, impact;
+        // What has caught so far, measured from the middle of the object, and how far the flame has grown.
+        Vector3 caughtLow, caughtHigh, seat;
+        float grown;
         int ticks;
         Vector4 vent;
         float struckAt = -1, impactSpeed;
@@ -233,6 +237,17 @@ namespace Genesis.Flame
             impactSpeed = speed;
         }
 
+        // The flame of a contact on the side of an object stands in front of it. Light from inside the
+        // surface would leave a hot spot there. Zero for a contact in the middle.
+        internal static Vector3 Aside(Bounds bounds, Vector3 start)
+        {
+            var d = start-bounds.center;
+            float x = d.x/Mathf.Max(.001f,bounds.extents.x), z = d.z/Mathf.Max(.001f,bounds.extents.z);
+            return Mathf.Abs(x) > Mathf.Abs(z) ? Vector3.right*Side(x) : Vector3.forward*Side(z);
+
+            static float Side(float a) => Mathf.Sign(a)*Mathf.Clamp01((Mathf.Abs(a)-.5f)*2.5f);
+        }
+
         // Metres a flame covers from a contact to the far side of the object, counting its slower
         // sideways and downward creep. Matches route() and drag() in FireSkin.cginc.
         static float Reach(Bounds bounds, Vector3 start, Vector3 up, float size, float slow, float spread)
@@ -250,6 +265,30 @@ namespace Genesis.Flame
             }
             // The last places to catch are on the slowest piece with the densest grain.
             return Mathf.Lerp(size*.05f,far*1.12f*slow+size*.05f,Mathf.Pow(Mathf.Clamp01(spread),1.5f));
+        }
+
+        // Height of the flame that a burning object of this size feeds.
+        internal static float Flame(Vector3 size) => .76f*Mathf.Max(size.x,size.z)+.47f*size.y;
+
+        // Box of everything the front can have come to. A fire that has just caught on a large object
+        // gets the whole grid, so it is as fine as a fire on a small one.
+        static Bounds Caught(Bounds bounds, Vector4 root, Vector4 head, Vector3 up, float size, float fast)
+        {
+            float far = Mathf.Max(0,root.w)/(.7f*fast);
+            // Farthest to the side of the contact, where the front fans out. See route() in FireSkin.cginc.
+            float side = far*(.58f+.30f*Mathf.Clamp01(.7f*far/(.5f*far+.35f*size)));
+            float below = far/2.3f, middle = .5f*(far-below), half = .5f*(far+below);
+            var reach = new Vector3(Wide(up.x),Wide(up.y),Wide(up.z));
+            var area = new Bounds((Vector3)root+up*middle,reach*2);
+            area.Encapsulate(new Bounds(head,Vector3.one*(2*head.w)));
+            var low = Vector3.Max(bounds.min,area.min);
+            var high = Vector3.Min(bounds.max,area.max);
+            // A contact beside the object.
+            low = Vector3.Min(low,bounds.max); high = Vector3.Max(high,bounds.min);
+            area.SetMinMax(Vector3.Min(low,high),Vector3.Max(low,high));
+            return area;
+
+            float Wide(float along) => half*Mathf.Abs(along)+side*Mathf.Sqrt(Mathf.Max(0,1-along*along));
         }
 
         // The light multiplies the colour already on screen, so three fires side by side would
@@ -273,7 +312,26 @@ namespace Genesis.Flame
             float size = fire.size, heat = fire.heat, coals = fire.coals;
             Vector3 start = fire.start;
             int count = fire.count;
-            float height = Mathf.Max(.05f,size * look.height);
+            float full = Mathf.Max(.05f,size * look.height);
+            var rise = fire.rise.sqrMagnitude > .01f ? fire.rise.normalized : Vector3.up;
+            float slow = 1, fast = 1;
+            if (skins != null) foreach (var skin in skins) if (skin.Feeds)
+            {
+                slow = Mathf.Max(slow,skin.Slowest);
+                fast = Mathf.Min(fast,skin.Fastest);
+            }
+            float whole = Reach(bounds,start,rise,size,slow,1);
+            // Behind the front lies one band of full flame, then a bed of separate pockets.
+            float band = .13f*whole+.05f*size;
+            var root = new Vector4(start.x,start.y,start.z,Reach(bounds,start,rise,size,slow,fire.spread)+band*1.1f*fire.spread*fire.spread);
+            var head = new Vector4(fire.front.x,fire.front.y,fire.front.z,size*.135f);
+            var climb = new Vector4(rise.x,rise.y,rise.z,1f/band);
+            var bed = skins == null || count > 0 ? bounds : Caught(bounds,root,head,rise,size,fast);
+            // Smoke that is still in the air when a new fire starts gets time to leave.
+            float leave = 1-Mathf.Exp(-Mathf.Max(0,dt)*look.speed*.8f);
+            float target = fire.grows ? Mathf.Clamp(.12f+.95f*Flame(bed.size)/Mathf.Max(.001f,Flame(bounds.size)),.4f,1) : 1;
+            grown = !primed || target > grown ? target : Mathf.Lerp(grown,target,leave);
+            float height = Mathf.Max(.05f,full*grown);
             bool debris = skins != null && count > 0 && primed;
             if (debris)
                 height = Mathf.Lerp(Mathf.Max(height,.49f*solidHeight), solidHeight, heat*heat);
@@ -283,15 +341,6 @@ namespace Genesis.Flame
                 vent = default;
             }
             PlumeHeight = height;
-            var rise = fire.rise.sqrMagnitude > .01f ? fire.rise.normalized : Vector3.up;
-            float slow = 1;
-            if (skins != null) foreach (var skin in skins) if (skin.Feeds) slow = Mathf.Max(slow,skin.Slowest);
-            float whole = Reach(bounds,start,rise,size,slow,1);
-            // Behind the front lies one band of full flame, then a bed of separate pockets.
-            float band = .13f*whole+.05f*size;
-            var root = new Vector4(start.x,start.y,start.z,Reach(bounds,start,rise,size,slow,fire.spread)+band*1.1f*fire.spread*fire.spread);
-            var head = new Vector4(fire.front.x,fire.front.y,fire.front.z,size*.135f);
-            var climb = new Vector4(rise.x,rise.y,rise.z,1f/band);
             for (int i=0;i<fire.markCount;i++)
             {
                 Vector3 at = fire.marks[i];
@@ -304,11 +353,15 @@ namespace Genesis.Flame
             var speed = Vector3.ClampMagnitude(fire.drift,3f*height);
             var wind = new Vector4(speed.x,speed.y,speed.z,look.turbulence);
             // Bounds move with the source. The upward headroom and wake stay in world space.
-            var box = bounds;
+            Vector3 reachLow = bed.min-bounds.center, reachHigh = bed.max-bounds.center;
+            caughtLow = !primed ? reachLow : Vector3.Min(reachLow,Vector3.Lerp(caughtLow,reachLow,leave));
+            caughtHigh = !primed ? reachHigh : Vector3.Max(reachHigh,Vector3.Lerp(caughtHigh,reachHigh,leave));
+            bed.SetMinMax(bounds.center+caughtLow,bounds.center+caughtHigh);
+            var box = bed;
             box.Expand(new Vector3(height*1.48f,height*.17f,height*1.48f));
             var push = speed*.56f;
-            box.Encapsulate(bounds.max+Vector3.up*(height*2.31f)+push+Vector3.one*(height*.29f));
-            box.Encapsulate(bounds.min+Vector3.up*(height*1.56f)+push-Vector3.one*(height*.29f));
+            box.Encapsulate(bed.max+Vector3.up*(height*2.31f)+push+Vector3.one*(height*.29f));
+            box.Encapsulate(bed.min+Vector3.up*(height*1.56f)+push-Vector3.one*(height*.29f));
             if (debris)
             {
                 // At fracture keep the existing plume in world space. Only the new
@@ -353,7 +406,7 @@ namespace Genesis.Flame
                 float open = Mathf.SmoothStep(0,1,fire.spread);
                 var at = Vector3.Lerp(start,bounds.center,open);
                 at.y = Mathf.Lerp(start.y,bounds.min.y+Mathf.Min(.23f*height,bounds.extents.y),open);
-                at += Vector3.up*(.26f*height);
+                at += Vector3.up*(.26f*height)+Aside(bounds,at)*(.3f*height);
                 var radius = Mathf.Clamp(height*2.48f,.52f,10f);
                 float flicker = .82f+.42f*(Mathf.PerlinNoise(17f,clock*4.14f)-.5f)+
                     .125f*Mathf.Sin(12.7f*clock)+.068f*Mathf.Sin(20.8f*clock);
@@ -418,13 +471,14 @@ namespace Genesis.Flame
                 // Small on screen needs fewer steps. Motion needs more: the flame must stay on its torch.
                 rate *= Mathf.Lerp(.4f,1,Mathf.InverseLerp(.03f,.22f,cover));
                 var cell = new Vector3(ext.x/current.width,ext.y/current.height,ext.z/current.width);
-                if (primed && (low-currentLow).sqrMagnitude > .2f*cell.sqrMagnitude) rate = Mathf.Min(60f,rate*2.5f);
+                if (primed && (bounds.center-seat).sqrMagnitude > .2f*cell.sqrMagnitude) rate = Mathf.Min(60f,rate*2.5f);
                 float wait = 1f/rate;
                 bool reset = !primed || heat-lastHeat > .36f ||
-                    (currentLow+currentExtent*.5f-box.center).sqrMagnitude > height*height*2.25f ||
-                    (currentExtent-ext).sqrMagnitude > height*height*1.21f;
+                    (currentLow+currentExtent*.5f-box.center).sqrMagnitude > full*full*2.25f ||
+                    (currentExtent-ext).sqrMagnitude > full*full*1.21f;
                 lastHeat = heat;
                 if (!reset && elapsed < wait) return;
+                seat = bounds.center;
                 if (reset)
                 {
                     anchor = box.center;

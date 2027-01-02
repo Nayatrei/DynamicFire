@@ -191,6 +191,9 @@ void Contact(uint3 i : SV_DispatchThreadID)
 void Transport(uint3 i : SV_DispatchThreadID)
 {
     float dt = _FlowStep.x, t = _FlowStep.z;
+    // A fire that has just caught is small: its flames are short, close to the wood and do not go
+    // out between puffs.
+    float young = _Count>0 ? 0 : 1-smoothstep(.15,.9,_Burn.x);
     float3 uv = (i+.5) / _Grid.xyz;
     float3 world = _Lower.xyz + uv*_Extent.xyz;
     // Eddies belong to the air, not to the box around a moving object.
@@ -210,7 +213,7 @@ void Transport(uint3 i : SV_DispatchThreadID)
     float4 eddy = _Pattern.SampleLevel(sampler_Pattern,q,0)-.5;
     float4 ripple = _Pattern.SampleLevel(sampler_Pattern,q*1.83-float3(.12,.11,.03)*t + eddy.yzx*.16,0)-.5;
     float3 lobe = _Pattern.SampleLevel(sampler_Pattern,meters*.41-float3(.02,.195,.061)*t,0).xyz-.5;
-    float3 swirl = (eddy.xyz + .47*ripple.zxy + .69*lobe.zxy) * _Drift.w;
+    float3 swirl = (eddy.xyz + .47*ripple.zxy + .69*lobe.zxy) * _Drift.w*(1-.68*young);
     float3 velocity = _Drift.xyz / _Burn.w;
     // Hot boundary layers push out from the timber before buoyancy takes over.
     float2 outside = 0;
@@ -226,7 +229,7 @@ void Transport(uint3 i : SV_DispatchThreadID)
     }
     float billow = saturate(center.y*2.8);
     velocity.xz += swirl.xz*(1.24+.63*billow);
-    velocity.xz += float2(-lobe.z,lobe.x)*(.69+.36*billow)*_Drift.w;
+    velocity.xz += float2(-lobe.z,lobe.x)*(.69+.36*billow)*_Drift.w*(1-.8*young);
     velocity.y += .92+.68*center.x+.25*billow + swirl.y*1.14;
     velocity.y = max(.28,velocity.y);
     // Only a real impact can throw up ash. This carries soot without feeding the flame.
@@ -262,10 +265,11 @@ void Transport(uint3 i : SV_DispatchThreadID)
     float3 bed = meters*float3(.82,.38,.82) + float3(.024,-.197,.008)*t + ripple.yzx*.09;
     float4 pores = _Pattern.SampleLevel(sampler_Pattern,bed,0)-.5;
     float energy = .478 + pores.x*1.32 + eddy.x*.66 + ripple.w*.59 + ripple.y*.24 + lobe.y*.52;
+    energy = max(energy,young*(.74+.55*ripple.w+.3*pores.x));
     // A few contacts on the ground have no surface behind them to fill the gaps.
     if (_Grid.w > 0) energy += .15;
     // Expose the first licking flames even when only a few triangles have ignited.
-    float supply = fuel * (.31+.69*sqrt(_Burn.x)) * (.12+.90*smoothstep(.19,.82,energy)) * _Feed;
+    float supply = fuel * lerp(.31+.69*sqrt(_Burn.x),.94,.8*young) * (.12+.90*smoothstep(.19,.82,energy)) * _Feed;
     // A fading coal continues to smoke without becoming a new hot surface.
     float detached = 0;
     if (_FlowStep.w > 0)
@@ -299,9 +303,12 @@ void Transport(uint3 i : SV_DispatchThreadID)
         offset.y *= sign(eddy.x);
         float4 side = max(_Previous.SampleLevel(sampler_Previous,from+float3(offset.x,0,offset.y),0),
                           _Previous.SampleLevel(sampler_Previous,from-float3(offset.x,0,offset.y),0));
-        v = max(v,side*min(.87,.68+dt*4.6));
+        // Taps half a cell away cannot see a pattern that alternates from cell to cell, and wash it out.
+        float3 nudge = float3(.5,0,.5)/_Grid.xyz;
+        float4 calm = .5*(_Previous.SampleLevel(sampler_Previous,from+nudge,0)+_Previous.SampleLevel(sampler_Previous,from-nudge,0));
+        v = lerp(max(v,side*(min(.95,.76+dt*4.6)*(1-.3*young))),calm,.3);
     }
-    float temp = max(v.x - dt * (.94 + eddy.z*.75 + ripple.y*.53 + 2.49*detached),supply);
+    float temp = max(v.x - dt * (.94 + eddy.z*.75 + ripple.y*.53 + 2.49*detached)*(1+young),supply);
     float cool = saturate((v.x-.025)*4) * saturate(1.2-v.x);
     // Hot gases, rising carbon and pale entrained ash travel separately in RGB.
     // The core rises fast. Its cooler shell expands and rolls the other way.

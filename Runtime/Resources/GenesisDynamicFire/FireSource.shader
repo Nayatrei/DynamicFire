@@ -57,13 +57,17 @@ Shader "Hidden/GenesisDynamicFire/FireSource"
                         float4 pulse = tex3Dlod(_Pattern,float4(p*.51-float3(-.06,.19,.067)*_FlowTime,0));
                         float jet = smoothstep(.32,.73,pulse.x*.68+pulse.z*.32);
                         float3 lift = float3(i.normal.x,.42+(pulse.w-.5),i.normal.z);
-                        float3 reach = lift*((.046+.174*jet)*active*_Burn.w*_HeatYield)/_Extent.xyz;
+                        // Scatter the gas along the jet and let it thin out, or the rows of samples
+                        // stand in the air beside a narrow post.
+                        float2 luck = frac(dot(floor(i.position.xy),float2(.75488,.56984))+float2(0,.5)+_FlowTime*float2(7.31,5.17));
                         [unroll]
                         for (int k=1;k<=4;++k)
                         {
-                            float3 tip = q+reach*(k*.25);
+                            float away = (k-frac(luck.x+k*.37))*.25;
+                            float3 way = lift+float3(0,.5*(frac(luck.y+k*.57)-.5)*away,0);
+                            float3 tip = q+way*((.046+.174*jet)*active*_Burn.w*_HeatYield*away)/_Extent.xyz;
                             if (all(tip>0) && all(tip<1))
-                                feed(tip,(uint)(weight*(.42+.58*jet)*(1-k*.056)),soot);
+                                feed(tip,(uint)(weight*(.42+.58*jet)*(1-.3*away*away)),soot);
                         }
                     }
                 }
