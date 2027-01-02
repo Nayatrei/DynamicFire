@@ -26,7 +26,17 @@ namespace Genesis.Flame.Samples
                 enabled = false;
                 return;
             }
-            wood = new Material(GraphicsSettings.currentRenderPipeline.defaultMaterial) { name = "Hearth oak" };
+            // The pipeline's defaultMaterial is null in a player. This one ships with the sample,
+            // so a build also keeps the URP Lit shader it needs.
+            var oak = Resources.Load<Material>("HearthOak");
+            if (!oak) oak = GraphicsSettings.currentRenderPipeline.defaultMaterial;
+            if (!oak)
+            {
+                Debug.LogWarning("The hearth cannot find its HearthOak material. Import the Timber hearth sample again.", this);
+                enabled = false;
+                return;
+            }
+            wood = new Material(oak) { name = "Hearth oak" };
             grain = EndGrain();
             wood.mainTexture = grain;
             wood.SetFloat("_Smoothness", .14f);
