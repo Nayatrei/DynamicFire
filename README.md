@@ -270,7 +270,7 @@ Call `Dispose` on `FireField`, `FireFront` and `Firebrands` when their owner is 
 <summary><strong>Work on the package</strong></summary>
 
 - **Tests:** add `"testables": ["com.genesisframeworks.dynamicfire"]` to `Packages/manifest.json`, then run them in **Window → General → Test Runner**.
-- **Demo page:** it is in `Demo~` and needs no build. Run `python3 -m http.server -d Demo~` and open http://localhost:8000. Unity ignores folders that end in `~`.
+- **Demo page:** it is in `Demo~` and runs on the skill's code. Copy `Skills~/threejs-dynamic-fire/assets/dynamic-fire.js` to `Demo~/vendor`, run `python3 -m http.server -d Demo~` and open http://localhost:8000. Unity ignores folders that end in `~`.
 - **three.js version:** it is in `Skills~/threejs-dynamic-fire`, with the TypeScript source in `assets`.
 - **Notes for contributors and AI tools:** [AGENTS.md](AGENTS.md). **What changed:** [CHANGELOG.md](CHANGELOG.md).
 

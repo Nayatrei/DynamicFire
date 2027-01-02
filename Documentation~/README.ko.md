@@ -270,7 +270,7 @@ public sealed class Meadow : MonoBehaviour
 <summary><strong>패키지를 고치려면</strong></summary>
 
 - **테스트:** `Packages/manifest.json`에 `"testables": ["com.genesisframeworks.dynamicfire"]`를 넣고 **Window → General → Test Runner**에서 실행합니다.
-- **데모 페이지:** `Demo~`에 있고 빌드가 필요 없습니다. `python3 -m http.server -d Demo~`를 실행하고 http://localhost:8000 을 여세요. Unity는 `~`로 끝나는 폴더를 읽지 않습니다.
+- **데모 페이지:** `Demo~`에 있고 스킬의 코드로 돌아갑니다. `Skills~/threejs-dynamic-fire/assets/dynamic-fire.js`를 `Demo~/vendor`에 복사하고 `python3 -m http.server -d Demo~`를 실행한 뒤 http://localhost:8000 을 여세요. Unity는 `~`로 끝나는 폴더를 읽지 않습니다.
 - **three.js 버전:** `Skills~/threejs-dynamic-fire`에 있고, TypeScript 원본은 그 안의 `assets`에 있습니다.
 - **기여자와 AI를 위한 안내:** [AGENTS.md](../AGENTS.md). **바뀐 점:** [CHANGELOG.md](../CHANGELOG.md).
 

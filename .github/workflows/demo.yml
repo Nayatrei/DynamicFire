@@ -4,7 +4,7 @@ name: Demo page
 on:
   push:
     branches: [main]
-    paths: ['Demo~/**', '.github/workflows/demo.yml']
+    paths: ['Demo~/**', 'Skills~/**', '.github/workflows/demo.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,6 +21,8 @@ jobs:
       url: ${{ steps.page.outputs.page_url }}
     steps:
       - uses: actions/checkout@v6
+      # The page runs on the code of the three.js skill, which the repository holds once.
+      - run: cp 'Skills~/threejs-dynamic-fire/assets/dynamic-fire.js' 'Demo~/vendor/'
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

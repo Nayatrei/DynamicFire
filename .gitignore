@@ -8,3 +8,4 @@ Thumbs.db
 *.log
 *.tmp
 *.tgz
+/Demo~/vendor/dynamic-fire.js
