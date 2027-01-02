@@ -63,28 +63,54 @@ namespace Genesis.Flame
         static Fuel Detect(Material m, Renderer r)
         {
             // The slot name wins over a parent named for another material.
-            var slot = DetectLabel(m ? m.name.ToLowerInvariant() : "");
+            var slot = DetectLabel(m ? m.name : "");
             if (slot != Fuel.Auto) return slot;
             if (m && m.HasProperty("_Metallic") && m.GetFloat("_Metallic")>.65f) return Fuel.Metal;
-            var owner = DetectLabel(r.name.ToLowerInvariant());
+            var owner = DetectLabel(r.name);
             return owner == Fuel.Auto ? Fuel.Wood : owner;
         }
 
-        static Fuel DetectLabel(string label)
+        // Whole words only. "Environment" holds "iron" and "Soil" holds "oil", so a plain search
+        // inside the name turns props into metal or grease. A trailing star also takes longer
+        // words with that start (brickwork) and a leading star those with that ending (plywood).
+        static readonly (Fuel fuel, string[] words)[] Words =
         {
-            if (label.Contains("wood") || label.Contains("timber") || label.Contains("oak") ||
-                label.Contains("나무") || label.Contains("목재")) return Fuel.Wood;
-            if (label.Contains("oil") || label.Contains("pitch") || label.Contains("기름")) return Fuel.Oil;
-            if (label.Contains("cloth") || label.Contains("fabric") || label.Contains("paper") ||
-                label.Contains("sail") || label.Contains("천막") || label.Contains("종이")) return Fuel.Fabric;
-            if (label.Contains("leaf") || label.Contains("leaves") || label.Contains("grass") ||
-                label.Contains("foliage") || label.Contains("잎")) return Fuel.Leaves;
-            if (label.Contains("stone") || label.Contains("brick") || label.Contains("rock") ||
-                label.Contains("concrete") || label.Contains("석재")) return Fuel.Stone;
-            if (label.Contains("metal") || label.Contains("iron") || label.Contains("steel") ||
-                label.Contains("brass") || label.Contains("금속"))
-                return Fuel.Metal;
+            (Fuel.Leaves, new[] {"*leaf","*leaves","leafy","*grass","foliage*","잎"}),
+            (Fuel.Wood, new[] {"*wood","woods","wooden","woodwork","timber*","oak","oaks","oaken","나무","목재"}),
+            (Fuel.Oil, new[] {"oil","oils","oily","pitch","기름"}),
+            (Fuel.Fabric, new[] {"*cloth","cloths","clothes","clothing","fabric*","*paper","papers","sail","sails","천막","종이"}),
+            (Fuel.Stone, new[] {"*stone","stones","stonework","brick*","rock","rocks","rocky","concrete","석재"}),
+            (Fuel.Metal, new[] {"*metal","metals","metallic","iron","irons","ironwork","castiron","wroughtiron","*steel","brass","금속"}),
+        };
+
+        internal static Fuel DetectLabel(string label)
+        {
+            if (string.IsNullOrEmpty(label)) return Fuel.Auto;
+            // The order of the table decides between two materials in one name, so Oak_Leaves is foliage.
+            foreach (var (fuel,words) in Words)
+                for (int i=0;i<label.Length;)
+                {
+                    if (!char.IsLetter(label[i])) { i++; continue; }
+                    int from = i++;
+                    while (i < label.Length && char.IsLetter(label[i]) && !Starts(label,i)) i++;
+                    var word = label.Substring(from,i-from).ToLowerInvariant();
+                    foreach (var key in words) if (Matches(word,key)) return fuel;
+                }
             return Fuel.Auto;
+        }
+
+        // OakTable, URPWood and Wood나무 each hold two words.
+        static bool Starts(string s, int i) =>
+            (s[i] > 0x2E7F) != (s[i-1] > 0x2E7F) ||
+            char.IsUpper(s[i]) && (char.IsLower(s[i-1]) || i+1 < s.Length && char.IsLower(s[i+1]));
+
+        static bool Matches(string word, string key)
+        {
+            // Korean compounds are written without a gap (통나무, 나무상자).
+            if (key[0] > 0x2E7F) return word.Contains(key);
+            if (key[0] == '*') return word.EndsWith(key.Substring(1),System.StringComparison.Ordinal);
+            if (key[key.Length-1] == '*') return word.StartsWith(key.Substring(0,key.Length-1),System.StringComparison.Ordinal);
+            return word == key;
         }
 
         // Char depth, soot yield, wood-fibre anisotropy, crackle. No gameplay values.
