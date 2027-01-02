@@ -1,8 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.2.2
 
+- A fire that has just caught is finer and stays on the wood. The simulated air and the height of the flame grow with the part that burns, so a small fire on a wall or a gate has as much detail as a fire on a small prop. On a large object it also costs a third to a half less to draw until it has spread.
+- A flame that climbs a post or a wall reads as one flame from the first moment. Before, loose pieces of it hung beside the object.
+- The comb pattern in thin flames, seen in the air beside planks and posts, is gone but for a trace close up.
+- The round hot spot on the surface at the contact is gone. The light of a fire stands in front of the surface it burns on.
 - The fire for three.js is in the repository as a skill for AI coding tools: `Skills~/threejs-dynamic-fire`, version 1.0.0. Unity skips the folder, so nothing changes for a Unity project.
+
+`Follow` and `FireField` keep the flame height you pass them. The light and the sound of a young fire start smaller, with its flame. A full fire takes about as much work to draw as in 1.2.1.
 
 ## 1.2.1
 
