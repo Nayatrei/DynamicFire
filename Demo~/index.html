@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en" data-show="en">
+<head>
+<meta charset="utf-8">
+<title>Dynamic Fire demo</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Light a stack of logs in your browser, then put the same fire on your own object in Unity 6.3 URP. Free, MIT.">
+<meta property="og:title" content="Dynamic Fire">
+<meta property="og:description" content="Set any mesh on fire in Unity. Try it in your browser.">
+<meta property="og:image" content="https://nayatrei.github.io/DynamicFire/pictures/hero.jpg">
+<link rel="icon" href="pictures/icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="page.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.min.js" } }</script>
+<script>
+  // Korean for Korean browsers. The choice in the corner wins, and the page works without it in English.
+  {
+    let pick = null;
+    try { pick = localStorage.getItem('language'); } catch {}
+    document.documentElement.dataset.show = pick || (/^ko/i.test(navigator.language) ? 'ko' : 'en');
+  }
+</script>
+</head>
+<body>
+
+<header id="stage">
+  <img class="still" src="pictures/hero.jpg" alt="" width="1600" height="900">
+  <div class="top">
+    <div class="name">
+      <h1>Dynamic Fire</h1>
+      <p><b lang="en">Set any mesh on fire in Unity.</b><b lang="ko">Unity의 어떤 메시에든 불을 붙입니다.</b></p>
+    </div>
+    <nav>
+      <a href="#unity"><span lang="en">Use it in Unity</span><span lang="ko">Unity에서 쓰기</span></a>
+      <a href="https://github.com/Nayatrei/DynamicFire">GitHub</a>
+      <button id="language" type="button"><span lang="en">한국어</span><span lang="ko">English</span></button>
+    </nav>
+  </div>
+
+  <p class="hint" id="hint" hidden>
+    <span lang="en">Click the wood. The fire starts right there.</span>
+    <span lang="ko">나무를 눌러 보세요. 누른 자리에서 불이 시작됩니다.</span>
+  </p>
+  <p class="missing" id="missing" hidden>
+    <b lang="en">This browser can't draw the live demo.</b><b lang="ko">이 브라우저에서는 데모를 그릴 수 없습니다.</b>
+    <span lang="en">It needs WebGL 2. Turn on hardware acceleration in the browser's settings, or open this page on another device. The Unity package doesn't depend on it.</span>
+    <span lang="ko">WebGL 2가 필요합니다. 브라우저 설정에서 하드웨어 가속을 켜거나 다른 기기에서 열어 보세요. Unity 패키지와는 상관이 없습니다.</span>
+  </p>
+
+  <form class="panel" id="panel" hidden>
+    <div class="title"><b>Dynamic Fire</b>
+      <small><span lang="en">Same names and ranges as in Unity's Inspector</span><span lang="ko">Unity 인스펙터와 같은 이름, 같은 범위</span></small></div>
+    <label class="row main">Burn<input id="burn" type="range" min="0" max="1" step="0.01" value="0"><output>0</output></label>
+    <div class="acts">
+      <button type="button" id="light"><span lang="en">Light it</span><span lang="ko">불 붙이기</span></button>
+      <button type="button" id="quench"><span lang="en">Put it out</span><span lang="ko">끄기</span></button>
+      <button type="button" id="reset"><span lang="en">Reset</span><span lang="ko">되돌리기</span></button>
+    </div>
+    <fieldset id="props"><legend><span lang="en">Object</span><span lang="ko">물체</span></legend>
+      <label><input type="radio" name="prop" value="logs" checked><span><i lang="en">Logs</i><i lang="ko">장작</i></span></label>
+      <label><input type="radio" name="prop" value="crate"><span><i lang="en">Crate</i><i lang="ko">상자</i></span></label>
+      <label><input type="radio" name="prop" value="fence"><span><i lang="en">Fence</i><i lang="ko">울타리</i></span></label>
+      <label><input type="radio" name="prop" value="own"><span><i lang="en">Your .glb</i><i lang="ko">내 .glb</i></span></label>
+    </fieldset>
+    <input type="file" id="file" accept=".glb,model/gltf-binary" hidden aria-label="GLB">
+    <p class="told" id="told" role="status" hidden>
+      <span data-told="busy"><i lang="en">Opening the model…</i><i lang="ko">모델을 여는 중입니다…</i></span>
+      <span data-told="here"><i lang="en">It stays in your browser. Click it where the fire should start.</i><i lang="ko">모델은 브라우저 안에만 있습니다. 불을 붙일 자리를 누르세요.</i></span>
+      <span data-told="bad"><i lang="en">This file didn't open. Try a .glb without Draco or KTX2 compression.</i><i lang="ko">이 파일은 열리지 않습니다. Draco나 KTX2로 압축하지 않은 .glb로 해 보세요.</i></span>
+    </p>
+    <details id="more"><summary>Detail</summary>
+      <div id="fields"></div>
+      <label class="row">Quality<select id="quality"><option value="low">Low</option><option value="balanced">Balanced</option><option value="high">High</option></select></label>
+      <button type="button" id="defaults"><span lang="en">Back to the defaults</span><span lang="ko">기본값으로</span></button>
+    </details>
+  </form>
+
+  <div class="foot">
+    <div class="code" id="code" hidden>
+      <small><span lang="en">The same in Unity</span><span lang="ko">Unity에서는</span></small>
+      <code id="line"></code>
+      <button type="button" data-copy="line"><span lang="en">Copy</span><span lang="ko">복사</span></button>
+    </div>
+    <button type="button" id="sound" aria-pressed="false" hidden><span lang="en">Sound</span><span lang="ko">소리</span></button>
+    <p class="web"><span lang="en">The web version of the Unity effect, drawn live in three.js.</span><span lang="ko">Unity 효과를 three.js로 옮겨 바로 그리는 웹 버전입니다.</span></p>
+  </div>
+</header>
+
+<main>
+<section class="flame" id="unity">
+  <div class="wide">
+    <h2><span lang="en">Put it on your own object</span><span lang="ko">내 오브젝트에 불 붙이기</span></h2>
+    <ol class="steps">
+      <li>
+        <h3><span lang="en">Open a URP project</span><span lang="ko">URP 프로젝트를 엽니다</span></h3>
+        <p lang="en">Unity 6.3 or newer. Starting fresh? Pick <b>Universal 3D</b> in Unity Hub. Unity also needs <a href="https://git-scm.com/downloads">Git</a> on your computer for the next step.</p>
+        <p lang="ko">Unity 6.3 이상이 필요합니다. 새로 시작한다면 Unity Hub에서 <b>Universal 3D</b>를 고르세요. 다음 단계를 위해 컴퓨터에 <a href="https://git-scm.com/downloads">Git</a>도 설치되어 있어야 합니다.</p>
+      </li>
+      <li>
+        <h3><span lang="en">Install the package</span><span lang="ko">패키지를 설치합니다</span></h3>
+        <p lang="en"><b>Window → Package Management → Package Manager</b>, then <b>+ → Install package from git URL</b>. Paste this and press <b>Install</b>.</p>
+        <p lang="ko"><b>Window → Package Management → Package Manager</b>에서 <b>+ → Install package from git URL</b>을 누르고, 아래 주소를 붙여 넣은 뒤 <b>Install</b>을 누르세요.</p>
+        <div class="copy"><code id="url">https://github.com/<wbr>Nayatrei/<wbr>DynamicFire.git</code><button type="button" data-copy="url"><span lang="en">Copy</span><span lang="ko">복사</span></button></div>
+      </li>
+      <li>
+        <h3><span lang="en">Add the component</span><span lang="ko">컴포넌트를 추가합니다</span></h3>
+        <p lang="en">Select any object with a mesh. A plain cube will do: <b>GameObject → 3D Object → Cube</b>. Then <b>Add Component → Celestial Cycle → Dynamic Fire</b>.</p>
+        <p lang="ko">메시가 있는 오브젝트를 고르세요. <b>GameObject → 3D Object → Cube</b>로 만든 상자도 됩니다. 그다음 <b>Add Component → Celestial Cycle → Dynamic Fire</b>를 누르세요.</p>
+      </li>
+      <li>
+        <h3><span lang="en">Drag Burn to 1</span><span lang="ko">Burn을 1까지 올립니다</span></h3>
+        <p lang="en">It burns in the Scene view right away. You don't have to press Play. Drag it back to 0 and the object is as it was.</p>
+        <p lang="ko">Play를 누르지 않아도 Scene 창에서 바로 탑니다. 0으로 내리면 원래 모습으로 돌아옵니다.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="ash">
+  <div class="wide">
+    <h2><span lang="en">What the fire does</span><span lang="ko">불이 이렇게 움직입니다</span></h2>
+    <div class="shots">
+      <figure><img src="pictures/climb.webp" alt="A wooden fence 0.7 to 4.3 seconds after a spark" loading="lazy" width="1600" height="450">
+        <figcaption><b lang="en">It climbs from where you touch it.</b><b lang="ko">닿은 자리에서 타고 오릅니다.</b>
+        <span lang="en">Tongues run up faster than sideways, and the wood behind them turns to char.</span><span lang="ko">옆보다 위로 더 빨리 번지고, 지나간 자리는 숯이 됩니다.</span></figcaption></figure>
+      <figure><img src="pictures/quench.webp" alt="A burning crate, then after it was put out" loading="lazy" width="1600" height="450">
+        <figcaption><b lang="en">Put it out and the marks stay.</b><b lang="ko">꺼도 탄 자국은 남습니다.</b>
+        <span lang="en">The flames die down in about a second, the smoke drifts off, and the black wood remains until you reset it.</span><span lang="ko">불꽃은 1초쯤 사그라들고 연기가 흩어집니다. 되돌리기 전까지 검게 탄 나무가 그대로 남습니다.</span></figcaption></figure>
+      <figure><img src="pictures/logs.webp" alt="Six oak logs before the fire, 1.1 and 3.8 seconds after the spark, and burnt out" loading="lazy" width="1600" height="450">
+        <figcaption><b lang="en">Wood burns down to charcoal.</b><b lang="ko">나무가 숯이 됩니다.</b>
+        <span lang="en">It breaks into blocks that glow in the cracks, and a film of ash settles as the fire dies.</span><span lang="ko">네모난 숯으로 갈라지며 틈이 빨갛게 빛나고, 불이 잦아들면 재가 얇게 덮입니다.</span></figcaption></figure>
+      <figure class="half"><img src="pictures/ground.webp" alt="A ring of fire runs across dry ground and stops at a path" loading="lazy" width="1200" height="675">
+        <figcaption><b lang="en">Ground fire needs fuel.</b><b lang="ko">땅불은 탈 것이 있어야 번집니다.</b>
+        <span lang="en">It follows the wind and stops where nothing burns, such as a path. Water puts it out.</span><span lang="ko">바람을 따라가다가 길처럼 탈 것이 없는 곳에서 멈춥니다. 물을 뿌리면 꺼집니다.</span></figcaption></figure>
+      <figure class="half"><img src="pictures/barn.webp" alt="Flames run up the front of a timber barn" loading="lazy" width="1200" height="675">
+        <figcaption><b lang="en">Whole buildings, too.</b><b lang="ko">건물도 통째로 탑니다.</b>
+        <span lang="en">Your damage system says where the fire has got to, and it follows. Broken pieces burn on and cool down.</span><span lang="ko">불이 어디까지 왔는지 게임이 알려 주면 그대로 따라갑니다. 부서진 조각도 계속 타다가 식습니다.</span></figcaption></figure>
+    </div>
+    <p class="note" lang="en">These pictures come from the package's own code, drawn outside the Unity editor with a simple bloom. In your project, your lighting and post-processing decide the final look.</p>
+    <p class="note" lang="ko">위 그림은 패키지의 코드를 Unity 편집기 밖에서 그대로 돌려 그린 것이고, 간단한 블룸을 더했습니다. 실제 모습은 프로젝트의 조명과 후처리에 따라 달라집니다.</p>
+  </div>
+</section>
+
+<section class="char">
+  <div class="wide two">
+    <div>
+      <h2><span lang="en">Light it from your game</span><span lang="ko">게임에서 불 붙이기</span></h2>
+      <p lang="en">Give the object a collider and send the point that was hit. The fire starts there and spreads by itself.</p>
+      <p lang="ko">오브젝트에 콜라이더를 달고, 맞은 지점을 보내세요. 그 자리에서 불이 시작되어 저절로 번집니다.</p>
+      <h3><span lang="en">Without code</span><span lang="ko">코드 없이</span></h3>
+      <p lang="en">Make a torch: an object with a <b>Sphere Collider</b> (tick <b>Is Trigger</b>), a <b>Rigidbody</b> (tick <b>Is Kinematic</b>) and <b>Celestial Cycle → Fire Igniter</b>. Press Play and drag the torch against the object in the Scene view.</p>
+      <p lang="ko">횃불을 만드세요. 오브젝트에 <b>Sphere Collider</b>(<b>Is Trigger</b> 켜기), <b>Rigidbody</b>(<b>Is Kinematic</b> 켜기), <b>Celestial Cycle → Fire Igniter</b>를 답니다. Play를 누르고 Scene 창에서 횃불을 끌어 오브젝트에 대 보세요.</p>
+    </div>
+    <div class="copy tall"><pre><code id="script">using Genesis.Flame;
+using UnityEngine;
+
+public sealed class Torch : MonoBehaviour
+{
+    void OnCollisionEnter(Collision hit)
+    {
+        var fire = hit.collider.GetComponentInParent&lt;DynamicFire&gt;();
+        if (fire) fire.TryIgnite(hit.GetContact(0).point, 0.3f, null);
+    }
+}
+
+// Later, from anywhere:
+// fire.Extinguish();   the flames die down, the char stays
+// fire.ResetFire();    a clean surface again
+// fire.Heat            0 to 1, for damage</code></pre><button type="button" data-copy="script"><span lang="en">Copy</span><span lang="ko">복사</span></button></div>
+  </div>
+  <div class="wide facts">
+    <div><h3><span lang="en">You need</span><span lang="ko">필요한 것</span></h3>
+      <p lang="en">Unity 6000.3, the Universal Render Pipeline 17.3, and a graphics card with compute shaders. No other assets.</p>
+      <p lang="ko">Unity 6000.3, URP 17.3, 컴퓨트 셰이더를 지원하는 그래픽 카드. 다른 에셋은 필요 없습니다.</p></div>
+    <div><h3><span lang="en">It won't run in</span><span lang="ko">안 되는 곳</span></h3>
+      <p lang="en">The Built-in pipeline, HDRP, and WebGL builds. This demo is a separate web version.</p>
+      <p lang="ko">빌트인 파이프라인, HDRP, WebGL 빌드. 이 데모는 따로 만든 웹 버전입니다.</p></div>
+    <div><h3><span lang="en">Not tried yet</span><span lang="ko">아직 안 돌려 본 곳</span></h3>
+      <p lang="en">Headsets, Macs and iPhones. The shaders compile for them, but nobody has looked through one yet.</p>
+      <p lang="ko">VR 헤드셋, Mac, iPhone. 셰이더 컴파일은 되지만 기기에서 본 적은 없습니다.</p></div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wide">
+    <p><a href="https://github.com/Nayatrei/DynamicFire#readme"><span lang="en">Full guide</span><span lang="ko">전체 설명</span></a>
+      <a href="https://github.com/Nayatrei/DynamicFire/issues"><span lang="en">Ask or report a problem</span><span lang="ko">질문과 문제 신고</span></a>
+      <a href="https://github.com/Nayatrei/DynamicFire/blob/main/LICENSE.md">MIT</a></p>
+    <p>© 2027 <a href="https://www.genesisframeworks.com/">Genesis Frameworks</a></p>
+  </div>
+</footer>
+<script type="module" src="page.js"></script>
+</body>
+</html>

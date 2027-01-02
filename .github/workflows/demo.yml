@@ -1,0 +1,29 @@
+# Publishes the Demo~ folder as the project's web page.
+# Turn it on once: Settings > Pages > Build and deployment > Source: GitHub Actions.
+name: Demo page
+on:
+  push:
+    branches: [main]
+    paths: ['Demo~/**', '.github/workflows/demo.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.page.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: Demo~
+      - id: page
+        uses: actions/deploy-pages@v4
