@@ -79,6 +79,7 @@ namespace Genesis.Flame
         {
             if (users++ == 0)
             {
+                FireDepth.Open();
                 solver = Resources.Load<ComputeShader>(Path+"FireFlow");
                 clear = solver.FindKernel("Clear");
                 fill = solver.FindKernel("Transport");
@@ -301,6 +302,7 @@ namespace Genesis.Flame
             }
             if (!lit) { if (current) ReleaseGrid(); return; }
             var matrix = Matrix4x4.TRS(box.center,Quaternion.identity,ext);
+            FireDepth.Want();
             var rp = new RenderParams(body)
             {
                 worldBounds = box, layer = layer, receiveShadows = false,
@@ -393,6 +395,7 @@ namespace Genesis.Flame
         {
             if (--users == 0)
             {
+                FireDepth.Close();
                 Free(sparks); Release(ref pattern);
                 solver = null; cube = sparks = null;
             }

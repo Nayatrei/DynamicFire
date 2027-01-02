@@ -62,6 +62,10 @@ namespace Genesis.Flame
         public long VolumeBytes => volume?.Bytes ?? 0;
         public static bool Supported => FireVolume.Supported;
 
+        /// <summary>Ask URP for the depth texture of each camera while a fire is drawn, even when the
+        /// pipeline asset has Depth Texture off. Without depth the flame shows through solid objects.</summary>
+        public static bool RequestDepthTexture { get => FireDepth.Enabled; set => FireDepth.Enabled = value; }
+
         // The optional Physics assembly registers this hook. Flame has no dependency on Physics.
         public static event Action<DynamicFire> Attaching;
         FireTarget receiver;
